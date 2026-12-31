@@ -6,7 +6,6 @@
 #include <HTTPClient.h>
 #include <WiFiClient.h>
 #include <WiFiClientSecure.h>
-#include <esp_heap_caps.h>
 #include <math.h>
 #include <memory>
 
@@ -45,30 +44,15 @@ ClockApp::ClockApp() {
 
 void ClockApp::beginWorkerIfNeeded() {
   if (_workerTask == nullptr) {
-    BaseType_t ok = pdFAIL;
-    if (psramFound()) {
-      ok = xTaskCreatePinnedToCoreWithCaps(
-        weatherTaskEntry,
-        "weather_net",
-        12288,
-        this,
-        1,
-        &_workerTask,
-        0,
-        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT
-      );
-    }
-    if (ok != pdPASS) {
-      xTaskCreatePinnedToCore(
-        weatherTaskEntry,
-        "weather_net",
-        12288,
-        this,
-        1,
-        &_workerTask,
-        0
-      );
-    }
+    xTaskCreatePinnedToCore(
+      weatherTaskEntry,
+      "weather_net",
+      12288,
+      this,
+      1,
+      &_workerTask,
+      0
+    );
   }
 }
 
