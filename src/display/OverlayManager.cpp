@@ -95,18 +95,47 @@ void OverlayManager::renderBrightnessOsd(DisplayEngine& display, uint8_t val, ui
   display.drawTextSmall(113, 55, buf, white, 2);
 }
 
-void OverlayManager::renderOtaProgress(DisplayEngine& display, Language lang, uint8_t progress) {
+void OverlayManager::renderOtaProgress(
+  DisplayEngine& display,
+  Language lang,
+  uint8_t progress,
+  const char* currentVersion,
+  const String& targetVersion,
+  uint8_t rebootCountdownSec
+) {
   uint16_t cyan  = DisplayEngine::color565(56, 189, 248);
+  uint16_t amber = DisplayEngine::color565(251, 191, 36);
   uint16_t slate = DisplayEngine::color565(71, 85, 105);
+  uint16_t muted = DisplayEngine::color565(203, 213, 225);
   uint16_t green = DisplayEngine::color565(52, 211, 153);
   uint16_t white = DisplayEngine::color565(255, 255, 255);
 
-  display.drawTextSmall(64, 21, I18n::get(lang, StringKey::UPDATING_OTA), cyan, 1);
-  display.drawRect(14, 30, 100, 11, slate);
-  int16_t barW = (96 * min<uint8_t>(100, progress)) / 100;
-  display.fillRect(16, 32, barW, 7, green);
+  uint16_t titleColor = (rebootCountdownSec > 0) ? green : cyan;
+  display.drawTextSmall(64, 14, I18n::get(lang, StringKey::UPDATING_OTA), titleColor, 1);
 
-  char buf[8];
-  snprintf(buf, sizeof(buf), "%u%%", progress);
-  display.drawTextSmall(64, 54, buf, white, 1);
+  String verText;
+  uint16_t verColor = muted;
+  if (!targetVersion.isEmpty()) {
+    verText = String("v") + currentVersion + " -> v" + targetVersion;
+    verColor = amber;
+  } else {
+    verText = String("v") + currentVersion;
+  }
+  if (display.measureTextSmall(verText.c_str()) <= 124) {
+    display.drawTextSmall(64, 28, verText.c_str(), verColor, 1);
+  } else {
+    display.drawScrollingTextSmall(2, 28, 124, verText.c_str(), verColor, millis());
+  }
+
+  display.drawRect(14, 36, 100, 10, slate);
+  int16_t barW = (96 * min<uint8_t>(100, progress)) / 100;
+  display.fillRect(16, 38, barW, 6, green);
+
+  char buf[32];
+  if (rebootCountdownSec > 0) {
+    snprintf(buf, sizeof(buf), I18n::get(lang, StringKey::OTA_REBOOTING_IN), static_cast<unsigned>(rebootCountdownSec));
+  } else {
+    snprintf(buf, sizeof(buf), "%u%%", progress);
+  }
+  display.drawTextSmall(64, 58, buf, white, 1);
 }

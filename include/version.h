@@ -1,7 +1,7 @@
 #pragma once
 
 #define MOSAICOS_NAME "MosaicOS"
-#define MOSAICOS_VERSION "0.1.0"
+#define MOSAICOS_VERSION "0.1.1"
 #define MOSAICOS_AP_SSID "MosaicOS-Setup"
 #define MOSAICOS_AP_IP_STR "192.168.4.1"
 #define MOSAICOS_DEFAULT_HOSTNAME "mosaicos"

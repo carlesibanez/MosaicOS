@@ -30,5 +30,12 @@ public:
   void renderConnectedToast(DisplayEngine& display, Language lang, const String& hostname, const String& ip);
   void renderConnectionLost(DisplayEngine& display, Language lang);
   void renderBrightnessOsd(DisplayEngine& display, uint8_t val, uint8_t ceiling);
-  void renderOtaProgress(DisplayEngine& display, Language lang, uint8_t progress);
+  void renderOtaProgress(
+    DisplayEngine& display,
+    Language lang,
+    uint8_t progress,
+    const char* currentVersion,
+    const String& targetVersion,
+    uint8_t rebootCountdownSec = 0
+  );
 };

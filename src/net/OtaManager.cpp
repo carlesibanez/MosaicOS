@@ -27,11 +27,13 @@ void OtaManager::begin(AsyncWebServer& server, DisplayEngine& display, ConfigMan
       Update.abort();
     }
     setLastError("");
+    if (_errMutex && xSemaphoreTake(_errMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+      _targetVersion = "";
+      xSemaphoreGive(_errMutex);
+    }
+    _rebootCountdownSec = 0;
     _updating = true;
     _progress = 0;
-    if (_display) {
-      _display->pauseForFlashOp();
-    }
     LittleFS.end();
   });
   ElegantOTA.onProgress([this](size_t current, size_t finalSize) {
@@ -63,6 +65,15 @@ void OtaManager::loop(uint32_t nowMs) {
     esp_ota_mark_app_valid_cancel_rollback();
     _rollbackConfirmed = true;
   }
+}
+
+String OtaManager::targetVersion() const {
+  String out;
+  if (_errMutex && xSemaphoreTake(_errMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+    out = _targetVersion;
+    xSemaphoreGive(_errMutex);
+  }
+  return out;
 }
 
 String OtaManager::lastError() const {
@@ -237,6 +248,11 @@ bool OtaManager::startPullOta(String& errOut) {
   _pendingLittlefsUrl = check.littlefsUrl;
   _pendingLittlefsMd5 = check.littlefsMd5;
   setLastError("");
+  if (_errMutex && xSemaphoreTake(_errMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+    _targetVersion = check.latestVersion;
+    xSemaphoreGive(_errMutex);
+  }
+  _rebootCountdownSec = 0;
   _updating = true;
   _progress = 0;
 
@@ -297,10 +313,7 @@ bool OtaManager::flashPartitionFromUrl(
     return false;
   }
 
-  // Pause HUB75 DMA before erasing/writing internal Flash
-  if (_display) {
-    _display->pauseForFlashOp();
-  }
+  // Keep internal-SRAM HUB75 DMA active so live OTA progress renders during flash writes
   if (cmd == U_SPIFFS) {
     LittleFS.end();
   }
@@ -352,6 +365,11 @@ void OtaManager::pullOtaTask(void* param) {
     if (!self->flashPartitionFromUrl(self->_pendingLittlefsUrl, self->_pendingLittlefsMd5, U_SPIFFS, 0, 45, err)) {
       Serial.printf("[OTA] LittleFS update failed: %s\n", err.c_str());
       self->setLastError(err.isEmpty() ? "LittleFS update failed" : err);
+      if (self->_errMutex && xSemaphoreTake(self->_errMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+        self->_targetVersion = "";
+        xSemaphoreGive(self->_errMutex);
+      }
+      self->_rebootCountdownSec = 0;
       LittleFS.begin(false);
       self->_updating = false;
       if (self->_display) self->_display->resumeAfterFlashOp();
@@ -371,6 +389,11 @@ void OtaManager::pullOtaTask(void* param) {
   if (!self->flashPartitionFromUrl(self->_pendingBinUrl, self->_pendingFirmwareMd5, U_FLASH, fwStart, fwSpan, err)) {
     Serial.printf("[OTA] Firmware update failed: %s\n", err.c_str());
     self->setLastError(err.isEmpty() ? "Firmware update failed" : err);
+    if (self->_errMutex && xSemaphoreTake(self->_errMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+      self->_targetVersion = "";
+      xSemaphoreGive(self->_errMutex);
+    }
+    self->_rebootCountdownSec = 0;
     LittleFS.begin(false);
     self->_updating = false;
     if (self->_display) self->_display->resumeAfterFlashOp();
@@ -379,8 +402,11 @@ void OtaManager::pullOtaTask(void* param) {
   }
 
   self->_progress = 100;
-  Serial.println("[OTA] Pull-OTA complete, rebooting...");
-  delay(500);
+  Serial.println("[OTA] Pull-OTA complete, showing completion screen for 5s before reboot...");
+  for (uint8_t sec = 5; sec > 0; sec--) {
+    self->_rebootCountdownSec = sec;
+    vTaskDelay(pdMS_TO_TICKS(1000));
+  }
   ESP.restart();
   vTaskDelete(nullptr);
 }

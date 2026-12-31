@@ -29,6 +29,8 @@ public:
 
   bool isUpdating() const { return _updating; }
   uint8_t progress() const { return _progress; }
+  uint8_t rebootCountdownSec() const { return _rebootCountdownSec; }
+  String targetVersion() const;
   String lastError() const;
 
 private:
@@ -55,6 +57,7 @@ private:
 
   volatile bool _updating = false;
   volatile uint8_t _progress = 0;
+  volatile uint8_t _rebootCountdownSec = 0;
 
   String _pendingBinUrl;
   String _pendingFirmwareMd5;
@@ -65,5 +68,6 @@ private:
   SemaphoreHandle_t _checkDoneSem = nullptr;
   mutable SemaphoreHandle_t _errMutex = nullptr;
   OtaCheckResult _lastCheckResult;
+  String _targetVersion;
   String _lastError;
 };

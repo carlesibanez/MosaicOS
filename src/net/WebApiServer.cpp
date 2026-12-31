@@ -106,6 +106,9 @@ void WebApiServer::fillStatusJson(JsonDocument& doc) const {
     JsonObject ov = doc["overlay"].to<JsonObject>();
     ov["type"] = "ota";
     ov["progress"] = _ota->progress();
+    String tv = _ota->targetVersion();
+    if (!tv.isEmpty()) ov["target_version"] = tv;
+    if (_ota->rebootCountdownSec() > 0) ov["reboot_in_s"] = _ota->rebootCountdownSec();
   } else if (_wifi->isConnectionLostActive(nowMs)) {
     JsonObject ov = doc["overlay"].to<JsonObject>();
     ov["type"] = "connection_lost";

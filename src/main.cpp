@@ -102,7 +102,14 @@ void loop() {
   if (gOta.isUpdating()) {
     gDisplay.setBrightnessPct(max<uint8_t>(30, gConfig.system().brightnessPct), gConfig.system().brightnessCeilingPct);
     gDisplay.beginFrame();
-    gOverlays.renderOtaProgress(gDisplay, gConfig.system().language, gOta.progress());
+    gOverlays.renderOtaProgress(
+      gDisplay,
+      gConfig.system().language,
+      gOta.progress(),
+      MOSAICOS_VERSION,
+      gOta.targetVersion(),
+      gOta.rebootCountdownSec()
+    );
     gDisplay.endFrame();
     return;
   }

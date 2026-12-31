@@ -106,8 +106,10 @@ void DisplayEngine::pauseForFlashOp() {
 }
 
 void DisplayEngine::resumeAfterFlashOp() {
-  // Reboot normally follows OTA; if cancelled, brightness restores on next setBrightnessPct
-  _dmaPaused = false;
+  if (_dma && _dmaPaused) {
+    _dmaPaused = false;
+    _dma->resumeDMAoutput();
+  }
 }
 
 uint16_t DisplayEngine::remap565(uint16_t c) const {
