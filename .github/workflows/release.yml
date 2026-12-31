@@ -1,0 +1,219 @@
+name: Build & Publish Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Semantic version without 'v' prefix (e.g. 0.1.1)"
+        required: true
+        type: string
+      notes:
+        description: "Short one-line release summary shown in MosaicOS OTA UI"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve & verify version metadata
+        id: meta
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          INPUT_NOTES: ${{ github.event.inputs.notes }}
+        run: |
+          set -euo pipefail
+
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${INPUT_VERSION#v}"
+            VERSION="${VERSION#V}"
+            if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Invalid semantic version '$INPUT_VERSION'. Expected format: X.Y.Z (e.g. 0.1.1)"
+              exit 1
+            fi
+
+            python3 - "$VERSION" <<'PY'
+          import pathlib, re, sys
+          ver = sys.argv[1]
+          path = pathlib.Path("include/version.h")
+          text = path.read_text(encoding="utf-8")
+          new_text, count = re.subn(
+              r'(#define\s+MOSAICOS_VERSION\s+")([^"]+)(")',
+              rf'\g<1>{ver}\g<3>',
+              text,
+              count=1,
+          )
+          if count != 1:
+              raise SystemExit("Could not locate MOSAICOS_VERSION in include/version.h")
+          path.write_text(new_text, encoding="utf-8")
+          PY
+
+            NOTES="${INPUT_NOTES:-MosaicOS v${VERSION}}"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+            if ! git diff --quiet include/version.h; then
+              git add include/version.h
+              git commit -m "chore(release): v${VERSION}"
+            fi
+
+            if git rev-parse "refs/tags/v${VERSION}" >/dev/null 2>&1; then
+              echo "::error::Tag v${VERSION} already exists!"
+              exit 1
+            fi
+
+            git tag -a "v${VERSION}" -m "${NOTES}"
+            git push origin HEAD:main "refs/tags/v${VERSION}"
+          else
+            VERSION="${GITHUB_REF_NAME#v}"
+            HEADER_VERSION="$(python3 - <<'PY'
+          import pathlib, re
+          text = pathlib.Path("include/version.h").read_text(encoding="utf-8")
+          m = re.search(r'#define\s+MOSAICOS_VERSION\s+"([^"]+)"', text)
+          if not m:
+              raise SystemExit("Could not locate MOSAICOS_VERSION in include/version.h")
+          print(m.group(1))
+          PY
+            )"
+
+            if [ "$VERSION" != "$HEADER_VERSION" ]; then
+              echo "::error::Tag version (${VERSION}) does not match MOSAICOS_VERSION in include/version.h (${HEADER_VERSION})! Aborting to prevent OTA update loops."
+              exit 1
+            fi
+
+            NOTES="$(git for-each-ref "refs/tags/v${VERSION}" --format='%(contents:subject)')"
+            if [ -z "$NOTES" ]; then
+              NOTES="$(git log -1 --pretty=%s)"
+            fi
+          fi
+
+          # Truncate notes to a single line <= 140 chars for clean display in OTA UI
+          NOTES="$(python3 - "$NOTES" <<'PY'
+          import sys
+          s = " ".join(sys.argv[1].split())
+          print(s[:140])
+          PY
+          )"
+
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "notes=${NOTES}" >> "$GITHUB_OUTPUT"
+          echo "Building MosaicOS v${VERSION} — ${NOTES}"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Cache PlatformIO packages & build libraries
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini', 'partitions_8mb_ota.csv') }}
+          restore-keys: |
+            pio-${{ runner.os }}-
+
+      - name: Install PlatformIO Core
+        run: pip install --upgrade platformio
+
+      - name: Build ESP32-S3 firmware
+        run: pio run
+
+      - name: Build LittleFS image
+        run: pio run --target buildfs
+
+      - name: Assemble factory.bin & manifest.json
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          NOTES: ${{ steps.meta.outputs.notes }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          BUILD_DIR=".pio/build/adafruit_matrixportal_esp32s3"
+          DIST_DIR="release_dist"
+          rm -rf "$DIST_DIR"
+          mkdir -p "$DIST_DIR"
+
+          BOOT_APP0="$(find "$HOME/.platformio/packages" -name "boot_app0.bin" | head -n 1)"
+          ESPTOOL="$(find "$HOME/.platformio/packages" -name "esptool.py" | head -n 1)"
+          if [ -z "$BOOT_APP0" ] || [ -z "$ESPTOOL" ]; then
+            echo "::error::Could not locate boot_app0.bin or esptool.py under ~/.platformio/packages"
+            exit 1
+          fi
+
+          # Use PlatformIO's venv Python if available, otherwise system python3
+          PY_BIN="$HOME/.platformio/penv/bin/python"
+          if [ ! -x "$PY_BIN" ]; then
+            PY_BIN="python3"
+          fi
+
+          "$PY_BIN" "$ESPTOOL" --chip esp32s3 merge_bin -o "${DIST_DIR}/factory.bin" \
+            --flash_mode dio --flash_freq 80m --flash_size 8MB \
+            0x0 "${BUILD_DIR}/bootloader.bin" \
+            0x8000 "${BUILD_DIR}/partitions.bin" \
+            0x11000 "${BOOT_APP0}" \
+            0x20000 "${BUILD_DIR}/firmware.bin" \
+            0x520000 "${BUILD_DIR}/littlefs.bin"
+
+          cp "${BUILD_DIR}/firmware.bin" "${DIST_DIR}/firmware.bin"
+          cp "${BUILD_DIR}/littlefs.bin" "${DIST_DIR}/littlefs.bin"
+          cp LICENSE "${DIST_DIR}/LICENSE"
+          cp THIRD_PARTY_NOTICES.md "${DIST_DIR}/THIRD_PARTY_NOTICES.md"
+
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib
+
+          version = os.environ["VERSION"]
+          notes = os.environ["NOTES"]
+          repo = os.environ["REPO"]
+          base_url = f"https://github.com/{repo}/releases/download/v{version}"
+
+          def md5_file(p):
+              h = hashlib.md5()
+              with open(p, "rb") as f:
+                  for chunk in iter(lambda: f.read(65536), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          manifest = {
+              "version": version,
+              "bin_url": f"{base_url}/firmware.bin",
+              "firmware_md5": md5_file("release_dist/firmware.bin"),
+              "littlefs_url": f"{base_url}/littlefs.bin",
+              "littlefs_md5": md5_file("release_dist/littlefs.bin"),
+              "notes": notes,
+          }
+
+          out_path = pathlib.Path("release_dist/manifest.json")
+          out_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+          print(out_path.read_text(encoding="utf-8"))
+          PY
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.meta.outputs.version }}
+          name: MosaicOS v${{ steps.meta.outputs.version }}
+          generate_release_notes: true
+          make_latest: true
+          files: |
+            release_dist/manifest.json
+            release_dist/firmware.bin
+            release_dist/littlefs.bin
+            release_dist/factory.bin
+            release_dist/LICENSE
+            release_dist/THIRD_PARTY_NOTICES.md

@@ -1,0 +1,21 @@
+# PlatformIO build outputs & downloaded dependencies
+.pio/
+.vscode/.browse.c_cpp.db*
+.vscode/c_cpp_properties.json
+.vscode/launch.json
+.vscode/ipch/
+.vscode/
+
+# Local pre-hardware simulator & API probe tools (not part of firmware repo)
+tools/simulator/
+tools/flight-api-probe/
+
+# Python / Node / OS artifacts
+__pycache__/
+*.py[cod]
+.venv/
+node_modules/
+*.log
+.DS_Store
+Thumbs.db
+Desktop.ini

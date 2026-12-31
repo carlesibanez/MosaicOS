@@ -1,0 +1,55 @@
+name: CI Build Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Cache PlatformIO packages & build libraries
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini', 'partitions_8mb_ota.csv') }}
+          restore-keys: |
+            pio-${{ runner.os }}-
+
+      - name: Install PlatformIO Core
+        run: pip install --upgrade platformio
+
+      - name: Build ESP32-S3 firmware
+        run: pio run
+
+      - name: Build LittleFS image
+        run: pio run --target buildfs
+
+      - name: Verify artifacts & publish size summary
+        shell: bash
+        run: |
+          FW=".pio/build/adafruit_matrixportal_esp32s3/firmware.bin"
+          FS=".pio/build/adafruit_matrixportal_esp32s3/littlefs.bin"
+          test -f "$FW"
+          test -f "$FS"
+          FW_SIZE=$(stat -c%s "$FW")
+          FS_SIZE=$(stat -c%s "$FS")
+          {
+            echo "### MosaicOS Build Summary"
+            echo ""
+            echo "| Artifact | Size (bytes) | Partition Limit |"
+            echo "| :--- | ---: | ---: |"
+            echo "| \`firmware.bin\` | ${FW_SIZE} | 2,621,440 (2.50 MB OTA slot) |"
+            echo "| \`littlefs.bin\` | ${FS_SIZE} | 2,949,120 (2.81 MB spiffs) |"
+          } >> "$GITHUB_STEP_SUMMARY"

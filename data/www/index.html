@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0f172a">
+  <title>MosaicOS</title>
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="stylesheet" href="./app.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <img src="./icon.svg" alt="MosaicOS">
+        <div>
+          <div class="brand-title">MosaicOS</div>
+          <div class="brand-sub" data-i18n="brandSubtitle">128×64 Modular Display</div>
+        </div>
+      </div>
+      <div class="lang-pill" role="group" aria-label="Language">
+        <button type="button" id="langBtnEn" data-lang="en">EN</button>
+        <button type="button" id="langBtnCa" data-lang="ca">CA</button>
+      </div>
+    </header>
+
+    <!-- FIRST-BOOT AP SETUP VIEW -->
+    <main id="apView" class="hidden">
+      <section class="card">
+        <h1 class="card-title" data-i18n="apTitle">First-Time Wi-Fi Setup</h1>
+        <p class="card-desc" data-i18n="apSubtitle"></p>
+
+        <div class="field">
+          <button type="button" id="scanBtn" class="btn btn-full" data-i18n="scanBtn">Scan Wi-Fi Networks</button>
+          <div id="wifiList" class="wifi-list"></div>
+        </div>
+
+        <form id="apForm" class="field">
+          <div class="field">
+            <label class="field-label" for="apSsid" data-i18n="ssidLabel">Wi-Fi Network (SSID)</label>
+            <input type="text" id="apSsid" required autocomplete="off" data-i18n-placeholder="ssidPlaceholder">
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="apPass" data-i18n="passLabel">Wi-Fi Password</label>
+            <div class="input-group">
+              <input type="password" id="apPass" autocomplete="current-password" data-i18n-placeholder="passPlaceholder">
+              <button type="button" id="togglePassBtn" class="btn btn-sm" data-i18n="showPass">Show</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="apHostname" data-i18n="hostnameLabel">Local Device Name (.local)</label>
+            <input type="text" id="apHostname" value="mosaicos" pattern="[a-zA-Z0-9-]{2,32}" autocomplete="off">
+            <div class="field-hint" id="apHostnameHint"></div>
+          </div>
+
+          <div class="field">
+            <button type="submit" id="connectBtn" class="btn btn-primary btn-full" data-i18n="connectBtn">Save & Connect</button>
+          </div>
+        </form>
+      </section>
+    </main>
+
+    <!-- CONNECTED STA CONTROL CENTER -->
+    <main id="staView" class="hidden">
+      <!-- TAB 1: DASHBOARD -->
+      <section id="tab-dashboard" class="tab-panel">
+        <div class="card">
+          <div class="card-header" style="margin-bottom:8px;">
+            <h2 class="card-title" data-i18n="displayControlTitle">Display Control</h2>
+            <label class="switch" title="Display Power">
+              <input type="checkbox" id="dashPower">
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="field" style="margin-top:4px;">
+            <div class="field-label">
+              <span data-i18n="brightnessLabel">Brightness</span>
+              <span id="dashBrightnessVal" class="mono">35%</span>
+            </div>
+            <input type="range" id="dashBrightness" min="0" max="45" step="1" value="35">
+          </div>
+        </div>
+
+        <div class="card hidden" id="trackFlightCard">
+          <div class="card-header" style="margin-bottom:6px;">
+            <h2 class="card-title" data-i18n="trackFlightTitle">Track a Flight</h2>
+            <span id="trackStatusBadge" class="badge hidden"></span>
+          </div>
+
+          <!-- Active Tracking View (only finish option while tracking) -->
+          <div id="trackActiveView" class="hidden">
+            <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-top:4px;">
+              <div id="trackActiveFlight" class="mono" style="font-size:20px;font-weight:700;">—</div>
+              <div id="trackActiveRoute" class="mono" style="font-size:15px;font-weight:700;color:var(--accent);">—</div>
+            </div>
+            <div id="trackActiveSub" class="card-desc" style="margin-top:2px;">—</div>
+            <div id="trackActiveTiming" class="field-hint" style="margin-top:8px;color:var(--text);">—</div>
+            <button type="button" class="btn btn-danger" id="trackStopBtn" style="margin-top:12px;" data-i18n="finishTrackingBtn">Finish Tracking</button>
+          </div>
+
+          <!-- Search / Add Tracking View -->
+          <div id="trackFormView">
+            <p class="card-desc" style="margin-bottom:10px;" data-i18n="trackFlightSubtitle"></p>
+
+            <div class="grid-2" style="align-items:end;margin-bottom:10px;">
+              <div>
+                <div class="field-label" style="margin-bottom:4px;" data-i18n="trackSearchByLabel">Search by</div>
+                <div class="segmented-tabs">
+                  <button type="button" id="trackModeFlight" class="active" data-i18n="trackByFlightTab">Flight #</button>
+                  <button type="button" id="trackModeRoute" data-i18n="trackByRouteTab">Route</button>
+                </div>
+              </div>
+              <div>
+                <label class="field-label" for="trackDate" style="margin-bottom:4px;" data-i18n="flightDateLabel">Flight Date</label>
+                <input type="date" id="trackDate">
+              </div>
+            </div>
+
+            <form id="trackByFlightPane">
+              <div class="input-group">
+                <input type="text" id="trackFlightInput" class="mono" autocomplete="off" autocapitalize="characters" data-i18n-placeholder="flightNumberPlaceholder" placeholder="e.g. VY1234 or SK1585">
+                <button type="submit" class="btn btn-primary" style="width:auto;white-space:nowrap;" id="trackFlightSubmitBtn" data-i18n="trackFlightBtn">Track Flight</button>
+              </div>
+            </form>
+
+            <div id="trackByRoutePane" class="hidden">
+              <div class="grid-2">
+                <input type="text" id="trackOriginInput" class="mono" maxlength="4" autocapitalize="characters" data-i18n-placeholder="originPlaceholder" placeholder="From (e.g. BCN)">
+                <input type="text" id="trackDestInput" class="mono" maxlength="4" autocapitalize="characters" data-i18n-placeholder="destPlaceholder" placeholder="To (e.g. JFK)">
+              </div>
+              <button type="button" class="btn btn-primary" style="margin-top:8px;" id="trackRouteSearchBtn" data-i18n="searchFlightsBtn">Search Flights</button>
+              <div id="trackRouteResults" style="margin-top:10px;"></div>
+            </div>
+
+            <div id="trackError" class="track-error hidden"></div>
+            <div id="trackSourceHint" class="field-hint" style="margin-top:8px;"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2 class="card-title" data-i18n="activeAppTitle">Active App</h2>
+          <p class="card-desc" data-i18n="activeAppHint"></p>
+          <div id="activeAppGrid" class="app-pill-grid" style="margin-top:12px;"></div>
+        </div>
+
+        <div class="card">
+          <h2 class="card-title" data-i18n="liveStateTitle">Device Status</h2>
+          <div style="margin-top:8px;">
+            <div class="info-kv"><span data-i18n="currentTimeLabel">Device Time</span><span id="infoTime" class="mono">—</span></div>
+            <div class="info-kv"><span data-i18n="localUrlLabel">Local Address</span><span id="infoUrl" class="mono">—</span></div>
+            <div class="info-kv"><span data-i18n="ipAddressLabel">IP Address</span><span id="infoIp" class="mono">—</span></div>
+            <div class="info-kv"><span data-i18n="signalLabel">Wi-Fi Signal</span><span id="infoRssi" class="mono">—</span></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: APPS MANAGER -->
+      <section id="tab-apps" class="tab-panel hidden">
+        <div class="card">
+          <h2 class="card-title" data-i18n="appsTitle">Installed Apps</h2>
+          <p class="card-desc" data-i18n="appsSubtitle"></p>
+        </div>
+
+        <div id="appsList"></div>
+      </section>
+
+      <!-- TAB 3: SETTINGS -->
+      <section id="tab-settings" class="tab-panel hidden">
+        <form id="settingsForm">
+          <div class="card">
+            <h2 class="card-title" data-i18n="generalSettingsTitle">General & Localization</h2>
+
+            <div class="field">
+              <label class="field-label" for="cfgLanguage" data-i18n="languageLabel">Language</label>
+              <select id="cfgLanguage">
+                <option value="en">English (Default)</option>
+                <option value="ca">Català</option>
+              </select>
+              <div class="field-hint" data-i18n="languageHint"></div>
+            </div>
+
+            <div class="field">
+              <label class="field-label" for="cfgHostname" data-i18n="hostnameSettingLabel">Hostname (.local)</label>
+              <input type="text" id="cfgHostname" pattern="[a-zA-Z0-9-]{2,32}">
+            </div>
+
+            <div class="field">
+              <label class="field-label" for="cfgTzPreset" data-i18n="timezoneLabel">Timezone</label>
+              <select id="cfgTzPreset">
+                <option value="CET-1CEST,M3.5.0,M10.5.0/3" data-i18n="tzMadrid">Europe/Madrid (CET/CEST)</option>
+                <option value="GMT0BST,M3.5.0/1,M10.5.0" data-i18n="tzLondon">Europe/London (GMT/BST)</option>
+                <option value="UTC0" data-i18n="tzUtc">UTC</option>
+                <option value="EST5EDT,M3.2.0,M11.1.0" data-i18n="tzNewYork">America/New_York</option>
+                <option value="__custom__" data-i18n="tzCustom">Custom POSIX...</option>
+              </select>
+            </div>
+
+            <div class="field hidden" id="customTzWrap">
+              <label class="field-label" for="cfgTzCustom" data-i18n="timezoneCustomLabel">Custom POSIX TZ String</label>
+              <input type="text" id="cfgTzCustom" class="mono">
+            </div>
+          </div>
+
+          <div class="card">
+            <h2 class="card-title" data-i18n="locationSettingsTitle">Location</h2>
+            <p class="card-desc" data-i18n="locationSettingsSubtitle">Used by Weather on the clock and Flights nearby radar.</p>
+
+            <div class="map-picker" style="margin-top:10px;">
+              <div class="map-canvas-wrap">
+                <canvas id="cfgMapCanvas" class="map-canvas" width="440" height="200"></canvas>
+                <div class="map-zoom-controls">
+                  <button type="button" class="map-zoom-btn" id="cfgMapZoomIn" aria-label="Zoom in">+</button>
+                  <button type="button" class="map-zoom-btn" id="cfgMapZoomOut" aria-label="Zoom out">−</button>
+                </div>
+                <div class="map-attribution">© OpenStreetMap contributors</div>
+              </div>
+              <div class="field-hint" style="margin-top:0;" data-i18n="mapHint">Drag map or tap to move home pin</div>
+              <div class="grid-2">
+                <div>
+                  <label class="field-label" for="cfgHomeLat" data-i18n="latitudeLabel">Latitude</label>
+                  <input type="number" step="0.0001" min="-90" max="90" id="cfgHomeLat" value="41.3874">
+                </div>
+                <div>
+                  <label class="field-label" for="cfgHomeLon" data-i18n="longitudeLabel">Longitude</label>
+                  <input type="number" step="0.0001" min="-180" max="180" id="cfgHomeLon" value="2.1686">
+                </div>
+              </div>
+              <button type="button" class="btn btn-sm" id="cfgGeoBtn" data-i18n="useMyLocation">Use my location</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2 class="card-title" data-i18n="nightModeTitle">Night Mode Schedule</h2>
+            <p class="card-desc" data-i18n="nightModeSubtitle"></p>
+
+            <div class="row" style="margin-top:8px;">
+              <span style="font-weight:600;" data-i18n="nightEnabledLabel">Enable Night Schedule</span>
+              <label class="switch">
+                <input type="checkbox" id="cfgNightEnabled">
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="grid-2 field">
+              <div>
+                <label class="field-label" for="cfgNightStart" data-i18n="nightStartLabel">Start Time</label>
+                <input type="time" id="cfgNightStart" value="23:00">
+              </div>
+              <div>
+                <label class="field-label" for="cfgNightEnd" data-i18n="nightEndLabel">End Time</label>
+                <input type="time" id="cfgNightEnd" value="07:30">
+              </div>
+            </div>
+
+            <div class="field">
+              <label class="field-label" for="cfgNightBehavior" data-i18n="nightBehaviorLabel">Night Behavior</label>
+              <select id="cfgNightBehavior">
+                <option value="OFF" data-i18n="nightBehaviorOff">Turn Screen Off</option>
+                <option value="DIM" data-i18n="nightBehaviorDim">Ultra-Dim Mode</option>
+              </select>
+            </div>
+
+            <div class="field" id="nightDimWrap">
+              <div class="field-label">
+                <span data-i18n="nightDimPctLabel">Dim Brightness</span>
+                <span id="cfgNightDimVal" class="mono">5%</span>
+              </div>
+              <input type="range" id="cfgNightDimPct" min="1" max="15" step="1" value="5">
+            </div>
+
+            <div class="row" style="margin-top:8px;">
+              <div>
+                <div style="font-weight:600;" data-i18n="nightAllowOverrideLabel">Allow apps to override Night Mode</div>
+                <div class="card-desc" data-i18n="nightAllowOverrideHint"></div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="cfgNightAllowOverride" checked>
+                <span class="slider"></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2 class="card-title" data-i18n="hardwareSafetyTitle">Hardware & Panel</h2>
+
+            <div class="field">
+              <div class="field-label">
+                <span data-i18n="ceilingLabel">Brightness Safety Ceiling (max 60%)</span>
+                <span id="cfgCeilingVal" class="mono">45%</span>
+              </div>
+              <input type="range" id="cfgCeiling" min="20" max="60" step="1" value="45">
+              <div class="field-hint" data-i18n="ceilingHint"></div>
+            </div>
+
+            <div class="field">
+              <label class="field-label" for="cfgDriver" data-i18n="panelDriverLabel">HUB75 Panel Driver IC</label>
+              <select id="cfgDriver">
+                <option value="GENERIC">GENERIC (Default)</option>
+                <option value="FM6126A">FM6126A</option>
+                <option value="ICN2038S">ICN2038S</option>
+                <option value="FM6124">FM6124</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label class="field-label" for="cfgColorOrder" data-i18n="colorOrderLabel">Color Channel Order</label>
+              <select id="cfgColorOrder">
+                <option value="BRG">BRG — K716 Default</option>
+                <option value="RGB">RGB — Standard</option>
+                <option value="RBG">RBG</option>
+                <option value="GBR">GBR</option>
+                <option value="GRB">GRB</option>
+                <option value="BGR">BGR</option>
+              </select>
+              <div class="field-hint" data-i18n="colorOrderHint"></div>
+            </div>
+          </div>
+        </form>
+
+        <div class="card">
+          <h2 class="card-title" data-i18n="updatesTitle">Updates & New Apps (OTA)</h2>
+          <p class="card-desc" data-i18n="updatesSubtitle"></p>
+          <div class="info-kv" style="margin-top:10px;">
+            <span data-i18n="currentVersionLabel">Firmware Version</span>
+            <span id="otaCurrentVersion" class="mono">—</span>
+          </div>
+          <div class="info-kv">
+            <span data-i18n="releaseSourceLabel">Official Repository</span>
+            <a href="https://github.com/carlesibanez/MosaicOS/releases" target="_blank" rel="noopener" class="mono" style="color:var(--accent);text-decoration:none;">carlesibanez/MosaicOS</a>
+          </div>
+          <div id="otaStatusBox" class="field-hint hidden" style="margin:8px 0;"></div>
+          <div class="field" style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" id="checkOtaBtn" class="btn btn-primary" data-i18n="checkUpdatesBtn">Check for Updates</button>
+            <button type="button" id="installOtaBtn" class="btn hidden" data-i18n="installUpdateBtn">Install Update</button>
+          </div>
+          <hr class="divider">
+          <a href="/update" class="btn btn-sm" data-i18n="localOtaLink">Open Local LAN Upload (/update)</a>
+        </div>
+
+        <div class="card">
+          <h2 class="card-title" data-i18n="wifiSectionTitle">Wi-Fi & Recovery</h2>
+          <div class="info-kv" style="margin-top:8px;">
+            <span data-i18n="connectedSsidLabel">Connected Network</span>
+            <span id="wifiCurrentSsid" class="mono">—</span>
+          </div>
+          <div class="field">
+            <button type="button" id="wifiResetBtn" class="btn btn-danger btn-full" data-i18n="wifiResetBtn">Reset Wi-Fi & Enter Setup AP</button>
+          </div>
+        </div>
+      </section>
+
+      <footer class="legal-footer">
+        <div>
+          MosaicOS · Open Source (AGPL-3.0) ·
+          <a href="https://github.com/carlesibanez/MosaicOS" target="_blank" rel="noopener">github.com/carlesibanez/MosaicOS</a>
+        </div>
+        <div data-i18n="dataAttributionFooter">Weather: MET Norway &amp; Open-Meteo (CC BY 4.0) · Maps: © OpenStreetMap contributors (ODbL) · Flights: adsb.lol (ODbL), adsb.fi, adsb.im, ADSBDB, hexdb.io</div>
+      </footer>
+    </main>
+  </div>
+
+  <div id="unsavedBar" class="unsaved-bar hidden" role="region" aria-live="polite">
+    <span class="unsaved-text" data-i18n="unsavedChanges">Unsaved changes</span>
+    <div class="unsaved-actions">
+      <button type="button" id="cancelSettingsBtn" class="btn btn-sm" data-i18n="cancelBtn">Cancel</button>
+      <button type="button" id="applySettingsBtn" class="btn btn-primary btn-sm" data-i18n="applyBtn">Apply</button>
+    </div>
+  </div>
+
+  <nav id="bottomNav" class="bottom-nav hidden">
+    <div class="bottom-nav-inner">
+      <button type="button" class="nav-btn active" data-tab="dashboard">
+        <span class="nav-icon">◫</span>
+        <span data-i18n="tabDashboard">Dashboard</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="apps">
+        <span class="nav-icon">⊞</span>
+        <span data-i18n="tabApps">Apps</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="settings">
+        <span class="nav-icon">⚙</span>
+        <span data-i18n="tabSettings">Settings</span>
+      </button>
+    </div>
+  </nav>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="./i18n.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
