@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mosaicos-v1-shell-7';
+const CACHE_NAME = 'mosaicos-v2-shell-1';
 const SHELL_ASSETS = [
   './',
   './index.html',

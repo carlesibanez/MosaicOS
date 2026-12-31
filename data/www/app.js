@@ -10,17 +10,32 @@
     { value: '#a78bfa', label: { en: 'Violet', ca: 'Violeta' } }
   ];
 
+  const APP_ICONS = {
+    clock: '<svg viewBox="0 0 24 24" class="icon-svg" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 7.5V12l3 2"></path></svg>',
+    flights: '<svg viewBox="0 0 24 24" class="icon-svg" aria-hidden="true"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.2-1.1.7l-.3.6 5.6 3.5-2.6 2.6-2.4-.6-.6.6 2.9 1.9 1.9 2.9.6-.6-.6-2.4 2.6-2.6 3.5 5.6.6-.3c.5-.2.8-.6.7-1.1z"></path></svg>',
+    default: '<svg viewBox="0 0 24 24" class="icon-svg" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"></rect><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"></rect><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"></rect><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"></rect></svg>'
+  };
+
+  const GEAR_ICON_SVG = '<svg viewBox="0 0 24 24" class="icon-svg icon-svg--sm" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>';
+
+  function getAppIconSvg(appId) {
+    return APP_ICONS[appId] || APP_ICONS.default;
+  }
+
+  function isDarkMode() {
+    return Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  }
+
   const state = {
     lang: 'en',
     activeTab: 'dashboard',
     status: null,
     config: null,
     apps: [],
-    expandedAppConfig: {},
+    editingAppId: null,
     selectedSsid: '',
     selectedSecured: false,
     settingsDirty: false,
-    savingLanguage: false,
     toastTimer: null,
     trackMode: 'flight',
     trackRouteResults: [],
@@ -50,12 +65,16 @@
       const key = el.getAttribute('data-i18n-placeholder');
       el.setAttribute('placeholder', t(key));
     });
-    $('langBtnEn').classList.toggle('active', state.lang === 'en');
-    $('langBtnCa').classList.toggle('active', state.lang === 'ca');
     updateHostnameHint();
     if (state.status) renderStatus();
     if (state.apps.length) renderApps();
     renderTrackFlightCard();
+    if (state.editingAppId) {
+      const app = state.apps.find((a) => a.id === state.editingAppId);
+      if (app && $('appSheetTitle')) {
+        $('appSheetTitle').textContent = (app.name && (app.name[state.lang] || app.name.en)) || app.id;
+      }
+    }
   }
 
   function showToast(msg, isError = false) {
@@ -112,23 +131,6 @@
     }
   }
 
-  async function setLanguage(newLang) {
-    state.lang = newLang === 'ca' ? 'ca' : 'en';
-    state.savingLanguage = true;
-    applyTranslations();
-    try {
-      await api('/api/system/config', {
-        method: 'POST',
-        body: JSON.stringify({ language: state.lang })
-      });
-      await refreshAll();
-    } catch (err) {
-      showToast(t('errorPrefix') + err.message, true);
-    } finally {
-      state.savingLanguage = false;
-    }
-  }
-
   function updateUnsavedBar() {
     const show = Boolean(
       state.settingsDirty &&
@@ -144,13 +146,28 @@
     document.querySelectorAll('.tab-panel').forEach((p) => {
       p.classList.toggle('hidden', p.id !== `tab-${tabName}`);
     });
-    document.querySelectorAll('.nav-btn').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.tab === tabName);
+    document.querySelectorAll('[data-tab]').forEach((btn) => {
+      const isActive = btn.dataset.tab === tabName;
+      btn.classList.toggle('active', isActive);
+      if (isActive) {
+        btn.setAttribute('aria-current', 'page');
+      } else {
+        btn.removeAttribute('aria-current');
+      }
     });
     if (tabName === 'settings' && systemMapState.draw) {
       systemMapState.draw();
     }
+    window.scrollTo({ top: 0, behavior: 'auto' });
     updateUnsavedBar();
+  }
+
+  function syncBrightnessSliderFill(val, max) {
+    const wrap = $('dashBrightnessWrap');
+    if (!wrap) return;
+    const m = Math.max(1, Number(max) || 45);
+    const v = Math.max(0, Math.min(m, Number(val) || 0));
+    wrap.style.setProperty('--pct', `${((v / m) * 100).toFixed(2)}%`);
   }
 
   function renderStatus() {
@@ -158,17 +175,54 @@
     if (!s) return;
 
     const isAp = s.mode === 'ap';
+    document.body.classList.toggle('mode-ap', isAp);
     $('apView').classList.toggle('hidden', !isAp);
     $('staView').classList.toggle('hidden', isAp);
     $('bottomNav').classList.toggle('hidden', isAp);
+    if ($('sideNav')) $('sideNav').classList.toggle('hidden', isAp);
     updateUnsavedBar();
 
     if (!isAp) {
-      $('dashPower').checked = Boolean(s.display_power);
+      const powerOn = Boolean(s.display_power);
+      $('dashPower').checked = powerOn;
       const ceiling = Number(s.brightness_ceiling_pct || 45);
+      const brightVal = Math.min(ceiling, Number(s.brightness_pct ?? 35));
       $('dashBrightness').max = String(ceiling);
-      $('dashBrightness').value = String(Math.min(ceiling, Number(s.brightness_pct ?? 35)));
-      $('dashBrightnessVal').textContent = `${$('dashBrightness').value}%`;
+      $('dashBrightness').value = String(brightVal);
+      $('dashBrightnessVal').textContent = `${brightVal}%`;
+      syncBrightnessSliderFill(brightVal, ceiling);
+
+      const heroIcon = $('dashHeroIcon');
+      const statusBadge = $('dashStatusBadge');
+      const statusText = $('dashStatusText');
+      if (heroIcon && statusBadge && statusText) {
+        heroIcon.classList.remove('is-on', 'is-night');
+        statusBadge.classList.remove('is-on', 'is-night', 'is-warn');
+        if (!powerOn) {
+          statusText.textContent = t('displayOffStatus');
+        } else if (s.night_active) {
+          heroIcon.classList.add('is-night');
+          statusBadge.classList.add('is-night');
+          statusText.textContent = t('nightActiveStatus');
+        } else if (s.night_overridden) {
+          heroIcon.classList.add('is-on');
+          statusBadge.classList.add('is-warn');
+          statusText.textContent = t('nightOverriddenStatus');
+        } else {
+          heroIcon.classList.add('is-on');
+          statusBadge.classList.add('is-on');
+          statusText.textContent = t('displayOnStatus');
+        }
+      }
+
+      const sidePill = $('sideStatusPill');
+      const sideText = $('sideStatusText');
+      if (sidePill && sideText) {
+        const connected = s.wifi_connected !== false;
+        sidePill.classList.toggle('is-on', connected);
+        sidePill.classList.toggle('is-warn', !connected);
+        sideText.textContent = connected ? (s.wifi_ssid || t('modeSta')) : t('modeAp');
+      }
 
       $('infoTime').textContent = `${s.current_time_hhmm || '--:--'}:${s.current_seconds || '00'}`;
       $('infoUrl').textContent = `http://${s.hostname}.local`;
@@ -219,82 +273,144 @@
     }
   }
 
+  function openAppSheet(appId) {
+    const app = state.apps.find((a) => a.id === appId);
+    if (!app) return;
+    state.editingAppId = appId;
+    const name = (app.name && (app.name[state.lang] || app.name.en)) || app.id;
+    $('appSheetTitle').textContent = name;
+    const body = $('appSheetBody');
+    body.innerHTML = '';
+    const form = buildAppConfigForm(app);
+    form.id = 'activeAppConfigForm';
+    const hasSchema = Array.isArray(app.schema) && app.schema.length > 0;
+    $('appSheetSaveBtn').classList.toggle('hidden', !hasSchema);
+    body.appendChild(form);
+    const backdrop = $('appSheetBackdrop');
+    backdrop.classList.remove('hidden');
+    backdrop.setAttribute('aria-hidden', 'false');
+    document.body.style.overflow = 'hidden';
+    setTimeout(() => $('appSheetCloseBtn')?.focus(), 40);
+  }
+
+  function closeAppSheet() {
+    state.editingAppId = null;
+    const backdrop = $('appSheetBackdrop');
+    if (backdrop) {
+      backdrop.classList.add('hidden');
+      backdrop.setAttribute('aria-hidden', 'true');
+    }
+    document.body.style.overflow = '';
+  }
+
   function renderApps() {
     const s = state.status;
     const enabledApps = state.apps.filter((a) => a.enabled);
 
-    // Dashboard Active App selector
+    // Dashboard Active App tile grid
     const grid = $('activeAppGrid');
     grid.innerHTML = '';
     enabledApps.forEach((app) => {
       const label = (app.name && (app.name[state.lang] || app.name.en)) || app.id;
+      const isActive = s && s.active_app === app.id;
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `app-tile ${s && s.active_app === app.id ? 'active' : ''}`;
-      btn.innerHTML = `<div class="app-tile-title">${escapeHtml(label)}</div><div class="app-tile-sub mono">v${escapeHtml(app.version || '0.1.0')}</div>`;
+      btn.className = `app-tile ${isActive ? 'active' : ''}`;
+      btn.setAttribute('aria-pressed', String(Boolean(isActive)));
+      btn.innerHTML = `
+        <div class="app-tile-head">
+          <div class="app-icon-badge">${getAppIconSvg(app.id)}</div>
+          ${isActive ? '<span class="app-tile-check" aria-hidden="true">✓</span>' : ''}
+        </div>
+        <div>
+          <div class="app-tile-title">${escapeHtml(label)}</div>
+          <div class="app-tile-sub tabular-num">${isActive ? escapeHtml(t('activeBadge')) : `v${escapeHtml(app.version || '0.1.0')}`}</div>
+        </div>
+      `;
       btn.addEventListener('click', () => activateApp(app.id));
       grid.appendChild(btn);
     });
 
-    // Apps tab list
+    // Apps tab inset grouped cards
     const list = $('appsList');
     list.innerHTML = '';
+    list.setAttribute('role', 'radiogroup');
+    list.setAttribute('aria-label', t('activeAppTitle'));
     state.apps.forEach((app) => {
       const card = document.createElement('div');
-      card.className = 'card';
-
       const name = (app.name && (app.name[state.lang] || app.name.en)) || app.id;
       const desc = (app.description && (app.description[state.lang] || app.description.en)) || '';
       const isActive = s && s.active_app === app.id;
-      const isExpanded = Boolean(state.expandedAppConfig[app.id]);
       const isAlwaysEnabled = Boolean(app.always_enabled || app.id === 'clock');
 
-      const header = document.createElement('div');
-      header.className = 'card-header';
-      header.innerHTML = `
-        <div>
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <span class="card-title">${escapeHtml(name)}</span>
-            <span class="badge mono">v${escapeHtml(app.version || '0.1.0')}</span>
+      card.className = `app-card${isActive ? ' is-active' : ''}${!app.enabled ? ' is-disabled' : ''}`;
+
+      const head = document.createElement('div');
+      head.className = 'app-card-head';
+
+      const left = document.createElement('div');
+      left.className = 'app-card-left';
+
+      const radio = document.createElement('button');
+      radio.type = 'button';
+      radio.className = 'app-radio';
+      radio.setAttribute('role', 'radio');
+      radio.setAttribute('aria-checked', String(Boolean(isActive)));
+      radio.setAttribute('aria-label', `${t('showOnDisplay')}: ${name}`);
+      radio.title = isActive ? t('showingNow') : t('showOnDisplay');
+      radio.disabled = !app.enabled;
+      radio.addEventListener('click', () => {
+        if (app.enabled && !isActive) activateApp(app.id);
+      });
+      left.appendChild(radio);
+
+      const identity = document.createElement('div');
+      identity.className = 'app-card-identity';
+      identity.innerHTML = `
+        <div class="app-icon-badge">${getAppIconSvg(app.id)}</div>
+        <div class="app-row-info">
+          <div class="card-title">${escapeHtml(name)}</div>
+          <div class="app-meta-line">
+            <span class="badge tabular-num">v${escapeHtml(app.version || '0.1.0')}</span>
             ${isAlwaysEnabled ? `<span class="badge">${escapeHtml(t('defaultAppBadge'))}</span>` : ''}
-            ${isActive ? `<span class="badge accent">${escapeHtml(t('showingNow'))}</span>` : ''}
+            ${isActive ? `<span class="badge accent">${escapeHtml(t('activeBadge'))}</span>` : ''}
           </div>
-          <p class="card-desc">${escapeHtml(desc)}</p>
         </div>
-        ${isAlwaysEnabled ? '' : `
-          <label class="switch" title="${escapeHtml(t('enabledLabel'))}">
-            <input type="checkbox" ${app.enabled ? 'checked' : ''} data-toggle-app="${escapeHtml(app.id)}">
-            <span class="slider"></span>
-          </label>
-        `}
       `;
-      card.appendChild(header);
+      left.appendChild(identity);
+      head.appendChild(left);
 
-      const actions = document.createElement('div');
-      actions.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;';
+      const controls = document.createElement('div');
+      controls.className = 'app-card-controls';
 
-      if (app.enabled && !isActive) {
-        const showBtn = document.createElement('button');
-        showBtn.type = 'button';
-        showBtn.className = 'btn btn-primary btn-sm';
-        showBtn.textContent = t('showOnDisplay');
-        showBtn.addEventListener('click', () => activateApp(app.id));
-        actions.appendChild(showBtn);
+      const gearBtn = document.createElement('button');
+      gearBtn.type = 'button';
+      gearBtn.className = 'icon-btn';
+      gearBtn.setAttribute('aria-label', `${name} — ${t('configureShortBtn')}`);
+      gearBtn.title = t('configureShortBtn');
+      gearBtn.innerHTML = GEAR_ICON_SVG;
+      gearBtn.addEventListener('click', () => openAppSheet(app.id));
+      controls.appendChild(gearBtn);
+
+      if (!isAlwaysEnabled) {
+        const toggleLabel = document.createElement('label');
+        toggleLabel.className = 'switch';
+        toggleLabel.title = t('enabledLabel');
+        toggleLabel.innerHTML = `
+          <input type="checkbox" ${app.enabled ? 'checked' : ''} data-toggle-app="${escapeHtml(app.id)}" aria-label="${escapeHtml(name)} ${escapeHtml(t('enabledLabel'))}">
+          <span class="switch-track" aria-hidden="true"></span>
+        `;
+        controls.appendChild(toggleLabel);
       }
 
-      const cfgBtn = document.createElement('button');
-      cfgBtn.type = 'button';
-      cfgBtn.className = 'btn btn-sm';
-      cfgBtn.textContent = isExpanded ? t('hideConfigBtn') : t('configureBtn');
-      cfgBtn.addEventListener('click', () => {
-        state.expandedAppConfig[app.id] = !state.expandedAppConfig[app.id];
-        renderApps();
-      });
-      actions.appendChild(cfgBtn);
-      card.appendChild(actions);
+      head.appendChild(controls);
+      card.appendChild(head);
 
-      if (isExpanded) {
-        card.appendChild(buildAppConfigForm(app));
+      if (desc) {
+        const descEl = document.createElement('p');
+        descEl.className = 'app-card-desc';
+        descEl.textContent = desc;
+        card.appendChild(descEl);
       }
 
       list.appendChild(card);
@@ -320,13 +436,13 @@
 
   function buildAppConfigForm(app) {
     const wrap = document.createElement('form');
-    wrap.style.cssText = 'margin-top:14px;padding-top:12px;border-top:1px solid var(--border);';
+    wrap.className = 'app-config-form';
 
     const schema = Array.isArray(app.schema) ? app.schema : [];
     if (!schema.length) {
       const empty = document.createElement('div');
-      empty.className = 'field-hint';
-      empty.textContent = t('noAppSettings');
+      empty.className = 'list';
+      empty.innerHTML = `<div class="list-row"><span class="row-hint">${escapeHtml(t('noAppSettings'))}</span></div>`;
       wrap.appendChild(empty);
       return wrap;
     }
@@ -334,6 +450,11 @@
     const cfg = app.config || {};
     const depWrappers = [];
     const locText = (obj) => (obj && (obj[state.lang] || obj.en)) || '';
+
+    let currentGroup = document.createElement('div');
+    currentGroup.className = 'list';
+    wrap.appendChild(currentGroup);
+
     schema.forEach((field) => {
       const labelText = locText(field.label) || field.key;
       const hintText = locText(field.hint);
@@ -341,49 +462,48 @@
       const val = cfg[field.key] !== undefined ? cfg[field.key] : field.default;
 
       if (sectionText) {
+        if (!currentGroup.children.length) {
+          currentGroup.remove();
+        }
         const sec = document.createElement('div');
-        sec.className = 'field-section';
+        sec.className = 'sheet-section-title';
         sec.textContent = sectionText;
         wrap.appendChild(sec);
+        currentGroup = document.createElement('div');
+        currentGroup.className = 'list';
+        wrap.appendChild(currentGroup);
       }
 
       let fieldEl = null;
 
       if (field.type === 'boolean') {
-        const block = document.createElement('div');
-        block.className = 'field';
         const row = document.createElement('div');
-        row.className = 'row';
-        row.style.padding = '2px 0';
+        row.className = 'list-row';
         row.innerHTML = `
-          <span>${escapeHtml(labelText)}</span>
+          <div class="row-copy">
+            <div class="row-title">${escapeHtml(labelText)}</div>
+            ${hintText ? `<div class="row-hint">${escapeHtml(hintText)}</div>` : ''}
+          </div>
           <label class="switch">
-            <input type="checkbox" name="${escapeHtml(field.key)}" ${val ? 'checked' : ''}>
-            <span class="slider"></span>
+            <input type="checkbox" name="${escapeHtml(field.key)}" ${val ? 'checked' : ''} aria-label="${escapeHtml(labelText)}">
+            <span class="switch-track" aria-hidden="true"></span>
           </label>
         `;
-        block.appendChild(row);
-        if (hintText) {
-          const hint = document.createElement('div');
-          hint.className = 'field-hint';
-          hint.textContent = hintText;
-          block.appendChild(hint);
-        }
-        wrap.appendChild(block);
-        fieldEl = block;
+        currentGroup.appendChild(row);
+        fieldEl = row;
       } else if (field.type === 'color') {
         const palette = (Array.isArray(field.options) && field.options.length > 0)
           ? field.options
           : DEFAULT_COLOR_PALETTE;
-        const div = document.createElement('div');
-        div.className = 'field';
+        const row = document.createElement('div');
+        row.className = 'list-row list-row--stack';
         const hiddenInput = document.createElement('input');
         hiddenInput.type = 'hidden';
         hiddenInput.name = field.key;
         hiddenInput.value = String(val || field.default || palette[0].value);
 
         const label = document.createElement('label');
-        label.className = 'field-label';
+        label.className = 'row-label';
         label.textContent = labelText;
 
         const swatches = document.createElement('div');
@@ -405,38 +525,39 @@
           swatches.appendChild(btn);
         });
 
-        div.appendChild(label);
-        div.appendChild(hiddenInput);
-        div.appendChild(swatches);
-        wrap.appendChild(div);
-        fieldEl = div;
+        row.appendChild(label);
+        row.appendChild(hiddenInput);
+        row.appendChild(swatches);
+        currentGroup.appendChild(row);
+        fieldEl = row;
       } else if (field.type === 'location') {
         fieldEl = buildLocationPicker(cfg);
-        wrap.appendChild(fieldEl);
+        fieldEl.className = 'list-row list-row--stack';
+        currentGroup.appendChild(fieldEl);
       } else if (field.type === 'select') {
-        const div = document.createElement('div');
-        div.className = 'field';
+        const row = document.createElement('div');
+        row.className = 'list-row list-row--stack';
         const opts = (field.options || []).map((o) => {
           const oLabel = (o.label && (o.label[state.lang] || o.label.en)) || o.value;
           return `<option value="${escapeHtml(o.value)}" ${String(val) === String(o.value) ? 'selected' : ''}>${escapeHtml(oLabel)}</option>`;
         }).join('');
-        div.innerHTML = `
-          <label class="field-label">${escapeHtml(labelText)}</label>
+        row.innerHTML = `
+          <label class="row-label">${escapeHtml(labelText)}</label>
           <select name="${escapeHtml(field.key)}">${opts}</select>
         `;
         if (hintText) {
           const hint = document.createElement('div');
-          hint.className = 'field-hint';
+          hint.className = 'row-hint';
           hint.textContent = hintText;
-          div.appendChild(hint);
+          row.appendChild(hint);
         }
-        wrap.appendChild(div);
-        fieldEl = div;
+        currentGroup.appendChild(row);
+        fieldEl = row;
       } else if (field.type === 'password') {
-        const div = document.createElement('div');
-        div.className = 'field';
+        const row = document.createElement('div');
+        row.className = 'list-row list-row--stack';
         const label = document.createElement('label');
-        label.className = 'field-label';
+        label.className = 'row-label';
         label.textContent = labelText;
         const group = document.createElement('div');
         group.className = 'input-group';
@@ -447,8 +568,7 @@
         input.autocomplete = 'off';
         const toggleBtn = document.createElement('button');
         toggleBtn.type = 'button';
-        toggleBtn.className = 'btn btn-secondary btn-sm';
-        toggleBtn.style.whiteSpace = 'nowrap';
+        toggleBtn.className = 'btn btn-tinted btn-sm btn-nowrap';
         toggleBtn.textContent = t('showPass');
         toggleBtn.addEventListener('click', () => {
           const showing = input.type === 'text';
@@ -457,30 +577,30 @@
         });
         group.appendChild(input);
         group.appendChild(toggleBtn);
-        div.appendChild(label);
-        div.appendChild(group);
+        row.appendChild(label);
+        row.appendChild(group);
         if (hintText) {
           const hint = document.createElement('div');
-          hint.className = 'field-hint';
+          hint.className = 'row-hint';
           hint.textContent = hintText;
-          div.appendChild(hint);
+          row.appendChild(hint);
         }
-        wrap.appendChild(div);
-        fieldEl = div;
+        currentGroup.appendChild(row);
+        fieldEl = row;
       } else {
-        const div = document.createElement('div');
-        div.className = 'field';
+        const row = document.createElement('div');
+        row.className = 'list-row list-row--stack';
         const inputType = field.type === 'number' ? 'number' : 'text';
         const minAttr = field.min !== undefined ? `min="${escapeHtml(field.min)}"` : '';
         const maxAttr = field.max !== undefined ? `max="${escapeHtml(field.max)}"` : '';
-        div.innerHTML = `
-          <label class="field-label">${escapeHtml(labelText)}</label>
+        row.innerHTML = `
+          <label class="row-label">${escapeHtml(labelText)}</label>
           <input type="${inputType}" ${minAttr} ${maxAttr} name="${escapeHtml(field.key)}" value="${escapeHtml(String(val ?? ''))}" autocomplete="off">
         `;
         if (field.key === 'aeroapi_daily_limit') {
           const usageEl = document.createElement('div');
           usageEl.className = 'usage-hint';
-          const numInput = div.querySelector('input');
+          const numInput = row.querySelector('input');
           const usedToday = Number(cfg.aeroapi_daily_used ?? 0);
           const updateUsage = () => {
             const lim = Math.max(0, Number(numInput.value) || 0);
@@ -490,16 +610,16 @@
           };
           updateUsage();
           numInput.addEventListener('input', updateUsage);
-          div.appendChild(usageEl);
+          row.appendChild(usageEl);
         }
         if (hintText) {
           const hint = document.createElement('div');
-          hint.className = 'field-hint';
+          hint.className = 'row-hint';
           hint.textContent = hintText;
-          div.appendChild(hint);
+          row.appendChild(hint);
         }
-        wrap.appendChild(div);
-        fieldEl = div;
+        currentGroup.appendChild(row);
+        fieldEl = row;
       }
 
       if (field.depends_on && fieldEl) {
@@ -524,17 +644,10 @@
     });
     syncDependents();
 
-    const saveWrap = document.createElement('div');
-    saveWrap.className = 'field';
-    const saveBtn = document.createElement('button');
-    saveBtn.type = 'submit';
-    saveBtn.className = 'btn btn-primary btn-sm';
-    saveBtn.textContent = t('saveAppConfigBtn');
-    saveWrap.appendChild(saveBtn);
-    wrap.appendChild(saveWrap);
-
     wrap.addEventListener('submit', async (e) => {
       e.preventDefault();
+      const saveBtn = $('appSheetSaveBtn');
+      if (saveBtn) saveBtn.disabled = true;
       const payload = {};
       schema.forEach((field) => {
         if (field.type === 'location') {
@@ -558,9 +671,12 @@
           body: JSON.stringify({ id: app.id, config: payload })
         });
         showToast(t('appUpdatedToast'));
+        closeAppSheet();
         await refreshAll();
       } catch (err) {
         showToast(t('errorPrefix') + err.message, true);
+      } finally {
+        if (saveBtn) saveBtn.disabled = false;
       }
     });
 
@@ -638,11 +754,12 @@
       const topLeftPx = centerPx - w / 2;
       const topLeftPy = centerPy - h / 2;
 
-      ctx.fillStyle = '#0b1528';
+      const dark = isDarkMode();
+      ctx.fillStyle = dark ? '#111215' : '#e5e5ea';
       ctx.fillRect(0, 0, w, h);
 
       // Subtle offline grid fallback
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.08)';
+      ctx.strokeStyle = dark ? 'rgba(34, 199, 232, 0.1)' : 'rgba(0, 119, 148, 0.12)';
       ctx.lineWidth = 1;
       for (let gx = (256 - ((topLeftPx % 64) + 64) % 64); gx < w; gx += 64) {
         ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke();
@@ -683,9 +800,11 @@
         }
       }
 
-      // Subtle dark tint so blue search circle and red pin remain high-contrast
-      ctx.fillStyle = 'rgba(11, 17, 32, 0.24)';
-      ctx.fillRect(0, 0, w, h);
+      // Subtle scrim in dark mode only for calm contrast
+      if (dark) {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+        ctx.fillRect(0, 0, w, h);
+      }
 
       // Draw search radius circle at Web Mercator scale
       const metersPerPx = (156543.03392 * Math.cos((lat * Math.PI) / 180)) / Math.pow(2, zoom);
@@ -693,16 +812,16 @@
 
       ctx.beginPath();
       ctx.arc(w / 2, h / 2, radiusPx, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
+      ctx.fillStyle = dark ? 'rgba(34, 199, 232, 0.18)' : 'rgba(0, 136, 168, 0.16)';
       ctx.fill();
       ctx.lineWidth = 2;
-      ctx.strokeStyle = '#38bdf8';
+      ctx.strokeStyle = dark ? '#22c7e8' : '#007794';
       ctx.stroke();
 
       // Home pin
       ctx.beginPath();
       ctx.arc(w / 2, h / 2, 6, 0, Math.PI * 2);
-      ctx.fillStyle = '#f43f5e';
+      ctx.fillStyle = dark ? '#ff453a' : '#de332a';
       ctx.fill();
       ctx.lineWidth = 2;
       ctx.strokeStyle = '#ffffff';
@@ -878,10 +997,11 @@
       const topLeftPx = centerPx - w / 2;
       const topLeftPy = centerPy - h / 2;
 
-      ctx.fillStyle = '#0b1528';
+      const dark = isDarkMode();
+      ctx.fillStyle = dark ? '#111215' : '#e5e5ea';
       ctx.fillRect(0, 0, w, h);
 
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.08)';
+      ctx.strokeStyle = dark ? 'rgba(34, 199, 232, 0.1)' : 'rgba(0, 119, 148, 0.12)';
       ctx.lineWidth = 1;
       for (let gx = (256 - ((topLeftPx % 64) + 64) % 64); gx < w; gx += 64) {
         ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke();
@@ -922,20 +1042,22 @@
         }
       }
 
-      ctx.fillStyle = 'rgba(11, 17, 32, 0.22)';
-      ctx.fillRect(0, 0, w, h);
+      if (dark) {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+        ctx.fillRect(0, 0, w, h);
+      }
 
       ctx.beginPath();
       ctx.arc(w / 2, h / 2, 16, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+      ctx.fillStyle = dark ? 'rgba(34, 199, 232, 0.18)' : 'rgba(0, 136, 168, 0.16)';
       ctx.fill();
       ctx.lineWidth = 1.5;
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.7)';
+      ctx.strokeStyle = dark ? 'rgba(34, 199, 232, 0.8)' : 'rgba(0, 119, 148, 0.85)';
       ctx.stroke();
 
       ctx.beginPath();
       ctx.arc(w / 2, h / 2, 6, 0, Math.PI * 2);
-      ctx.fillStyle = '#f43f5e';
+      ctx.fillStyle = dark ? '#ff453a' : '#de332a';
       ctx.fill();
       ctx.lineWidth = 2;
       ctx.strokeStyle = '#ffffff';
@@ -1111,7 +1233,7 @@
     const list = $('wifiList');
     btn.disabled = true;
     btn.textContent = t('scanning');
-    list.innerHTML = `<div class="field-hint">${escapeHtml(t('scanningHint'))}</div>`;
+    list.innerHTML = `<div class="wifi-empty">${escapeHtml(t('scanningHint'))}</div>`;
     try {
       let data = await api('/api/wifi/scan');
       for (let attempt = 0; data.scanning && attempt < 20; attempt++) {
@@ -1121,7 +1243,7 @@
       const networks = data.networks || [];
       list.innerHTML = '';
       if (!networks.length) {
-        list.innerHTML = `<div class="field-hint">${escapeHtml(t('noNetworks'))}</div>`;
+        list.innerHTML = `<div class="wifi-empty">${escapeHtml(t('noNetworks'))}</div>`;
         return;
       }
       networks.forEach((net) => {
@@ -1164,7 +1286,7 @@
     const prevMode = state.status?.mode;
     const s = await api('/api/status');
     state.status = s;
-    if (s.language && s.language !== state.lang && !state.savingLanguage && !state.settingsDirty) {
+    if (s.language && s.language !== state.lang && !state.settingsDirty) {
       state.lang = s.language;
       applyTranslations();
     } else {
@@ -1285,6 +1407,8 @@
       badge.classList.add('hidden');
       $('trackModeFlight').classList.toggle('active', state.trackMode === 'flight');
       $('trackModeRoute').classList.toggle('active', state.trackMode === 'route');
+      $('trackModeFlight').setAttribute('aria-pressed', String(state.trackMode === 'flight'));
+      $('trackModeRoute').setAttribute('aria-pressed', String(state.trackMode === 'route'));
       $('trackByFlightPane').classList.toggle('hidden', state.trackMode !== 'flight');
       $('trackByRoutePane').classList.toggle('hidden', state.trackMode !== 'route');
       const hintEl = $('trackSourceHint');
@@ -1320,12 +1444,36 @@
   }
 
   function bindEvents() {
-    $('langBtnEn').addEventListener('click', () => setLanguage('en'));
-    $('langBtnCa').addEventListener('click', () => setLanguage('ca'));
-
-    document.querySelectorAll('.nav-btn').forEach((btn) => {
+    document.querySelectorAll('[data-tab]').forEach((btn) => {
       btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });
+
+    if ($('appSheetCloseBtn')) {
+      $('appSheetCloseBtn').addEventListener('click', closeAppSheet);
+    }
+    if ($('appSheetSaveBtn')) {
+      $('appSheetSaveBtn').addEventListener('click', () => {
+        const form = $('activeAppConfigForm');
+        if (form) form.requestSubmit();
+      });
+    }
+    if ($('appSheetBackdrop')) {
+      $('appSheetBackdrop').addEventListener('click', (e) => {
+        if (e.target === $('appSheetBackdrop')) closeAppSheet();
+      });
+    }
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && state.editingAppId) {
+        closeAppSheet();
+      }
+    });
+    if (window.matchMedia) {
+      const mql = window.matchMedia('(prefers-color-scheme: dark)');
+      const onThemeChange = () => {
+        if (systemMapState.draw) systemMapState.draw();
+      };
+      if (mql.addEventListener) mql.addEventListener('change', onThemeChange);
+    }
 
     $('scanBtn').addEventListener('click', scanWifi);
     $('apHostname').addEventListener('input', updateHostnameHint);
@@ -1392,6 +1540,7 @@
 
     $('dashBrightness').addEventListener('input', (e) => {
       $('dashBrightnessVal').textContent = `${e.target.value}%`;
+      syncBrightnessSliderFill(e.target.value, e.target.max);
     });
 
     $('dashBrightness').addEventListener('change', async (e) => {
