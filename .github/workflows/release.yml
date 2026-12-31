@@ -3,7 +3,7 @@ name: Build & Publish Release
 on:
   push:
     tags:
-      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]*.[0-9]*.[0-9]*'
   workflow_dispatch:
     inputs:
       version:
@@ -80,6 +80,10 @@ jobs:
             git push origin HEAD:main "refs/tags/v${VERSION}"
           else
             VERSION="${GITHUB_REF_NAME#v}"
+            if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Tag '${GITHUB_REF_NAME}' is not strict vX.Y.Z SemVer."
+              exit 1
+            fi
             HEADER_VERSION="$(python3 - <<'PY'
           import pathlib, re
           text = pathlib.Path("include/version.h").read_text(encoding="utf-8")
@@ -127,7 +131,7 @@ jobs:
             pio-${{ runner.os }}-
 
       - name: Install PlatformIO Core
-        run: pip install --upgrade platformio
+        run: pip install --upgrade platformio esptool
 
       - name: Build ESP32-S3 firmware
         run: pio run
@@ -149,19 +153,12 @@ jobs:
           mkdir -p "$DIST_DIR"
 
           BOOT_APP0="$(find "$HOME/.platformio/packages" -name "boot_app0.bin" | head -n 1)"
-          ESPTOOL="$(find "$HOME/.platformio/packages" -name "esptool.py" | head -n 1)"
-          if [ -z "$BOOT_APP0" ] || [ -z "$ESPTOOL" ]; then
-            echo "::error::Could not locate boot_app0.bin or esptool.py under ~/.platformio/packages"
+          if [ -z "$BOOT_APP0" ]; then
+            echo "::error::Could not locate boot_app0.bin under ~/.platformio/packages"
             exit 1
           fi
 
-          # Use PlatformIO's venv Python if available, otherwise system python3
-          PY_BIN="$HOME/.platformio/penv/bin/python"
-          if [ ! -x "$PY_BIN" ]; then
-            PY_BIN="python3"
-          fi
-
-          "$PY_BIN" "$ESPTOOL" --chip esp32s3 merge_bin -o "${DIST_DIR}/factory.bin" \
+          python3 -m esptool --chip esp32s3 merge_bin -o "${DIST_DIR}/factory.bin" \
             --flash_mode dio --flash_freq 80m --flash_size 8MB \
             0x0 "${BUILD_DIR}/bootloader.bin" \
             0x8000 "${BUILD_DIR}/partitions.bin" \
