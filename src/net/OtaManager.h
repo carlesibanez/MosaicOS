@@ -7,7 +7,16 @@
 #include "core/ConfigManager.h"
 #include "display/DisplayEngine.h"
 
+enum class OtaCheckState : uint8_t {
+  IDLE = 0,
+  CHECKING,
+  UP_TO_DATE,
+  UPDATE_AVAILABLE,
+  ERROR
+};
+
 struct OtaCheckResult {
+  OtaCheckState state = OtaCheckState::IDLE;
   bool ok = false;
   bool updateAvailable = false;
   String latestVersion;
@@ -24,7 +33,8 @@ public:
   void begin(AsyncWebServer& server, DisplayEngine& display, ConfigManager& cfg);
   void loop(uint32_t nowMs);
 
-  OtaCheckResult checkGithubUpdate();
+  bool startGithubCheck();
+  OtaCheckResult checkSnapshot() const;
   bool startPullOta(String& errOut);
 
   bool isUpdating() const { return _updating; }
@@ -38,6 +48,7 @@ private:
   static void pullOtaTask(void* param);
   static int compareSemver(const String& a, const String& b);
   static String normalizeVersion(String raw);
+  static String resolveRedirectLocation(const String& currentUrl, const String& location);
 
   OtaCheckResult fetchManifestOnWorker();
   bool flashPartitionFromUrl(
@@ -49,6 +60,7 @@ private:
     String& errOut
   );
   void setLastError(const String& err);
+  void setTargetVersion(const String& ver);
 
   DisplayEngine* _display = nullptr;
   ConfigManager* _cfg = nullptr;
@@ -64,9 +76,8 @@ private:
   String _pendingLittlefsUrl;
   String _pendingLittlefsMd5;
 
-  SemaphoreHandle_t _checkMutex = nullptr;
-  SemaphoreHandle_t _checkDoneSem = nullptr;
-  mutable SemaphoreHandle_t _errMutex = nullptr;
+  mutable SemaphoreHandle_t _stateMutex = nullptr;
+  bool _checkRunning = false;
   OtaCheckResult _lastCheckResult;
   String _targetVersion;
   String _lastError;

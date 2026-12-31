@@ -777,3 +777,69 @@ input[type="range"]::-webkit-slider-thumb {
 .legal-footer a:hover {
   text-decoration: underline;
 }
+
+/* OTA status banner & confirmation controls */
+.ota-status {
+  margin: 10px 0 0;
+  padding: 11px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.ota-status-title {
+  font-weight: 700;
+  margin-bottom: 2px;
+}
+
+.ota-status-detail {
+  color: var(--text-muted);
+  font-size: 12px;
+  margin-top: 2px;
+}
+
+.ota-status.checking {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.08);
+}
+
+.ota-status.checking .ota-status-title {
+  color: var(--accent);
+}
+
+.ota-status.ok {
+  border-color: rgba(52, 211, 153, 0.45);
+  background: rgba(52, 211, 153, 0.08);
+}
+
+.ota-status.ok .ota-status-title {
+  color: var(--success);
+}
+
+.ota-status.update {
+  border-color: rgba(251, 191, 36, 0.55);
+  background: rgba(251, 191, 36, 0.09);
+}
+
+.ota-status.update .ota-status-title {
+  color: var(--warning);
+}
+
+.ota-status.error {
+  border-color: rgba(248, 113, 113, 0.5);
+  background: rgba(248, 113, 113, 0.1);
+}
+
+.ota-status.error .ota-status-title {
+  color: var(--danger);
+}
+
+.ota-confirm-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}

@@ -501,18 +501,44 @@ void WebApiServer::registerRoutes() {
     sendJson(req, 200, doc);
   });
 
-  // GET /api/ota/check
-  _server.on("/api/ota/check", HTTP_GET, [this](AsyncWebServerRequest* req) {
-    OtaCheckResult check = _ota->checkGithubUpdate();
-    if (!check.ok) {
-      sendError(req, 502, check.error.c_str());
-      return;
+  // Helper for non-blocking OTA check JSON responses
+  auto writeOtaCheckJson = [](JsonDocument& doc, const OtaCheckResult& c) {
+    const char* st = "idle";
+    switch (c.state) {
+      case OtaCheckState::CHECKING:         st = "checking"; break;
+      case OtaCheckState::UP_TO_DATE:       st = "up_to_date"; break;
+      case OtaCheckState::UPDATE_AVAILABLE: st = "update_available"; break;
+      case OtaCheckState::ERROR:            st = "error"; break;
+      default:                              st = "idle"; break;
+    }
+    doc["state"] = st;
+    doc["current_version"] = MOSAICOS_VERSION;
+    doc["update_available"] = (c.state == OtaCheckState::UPDATE_AVAILABLE);
+    doc["latest_version"] = c.latestVersion;
+    doc["notes"] = c.notes;
+    if (!c.error.isEmpty()) {
+      doc["error"] = c.error;
+    }
+  };
+
+  // POST /api/ota/check (starts background check immediately, returns < 1 ms)
+  onJsonPost("/api/ota/check", [this, writeOtaCheckJson](AsyncWebServerRequest* req, const JsonDocument& body) {
+    (void)body;
+    _ota->startGithubCheck();
+    JsonDocument doc;
+    writeOtaCheckJson(doc, _ota->checkSnapshot());
+    sendJson(req, 200, doc);
+  });
+
+  // GET /api/ota/check (returns current check state immediately, auto-starts if idle)
+  _server.on("/api/ota/check", HTTP_GET, [this, writeOtaCheckJson](AsyncWebServerRequest* req) {
+    OtaCheckResult snap = _ota->checkSnapshot();
+    if (snap.state == OtaCheckState::IDLE && !_ota->isUpdating()) {
+      _ota->startGithubCheck();
+      snap = _ota->checkSnapshot();
     }
     JsonDocument doc;
-    doc["current_version"] = MOSAICOS_VERSION;
-    doc["update_available"] = check.updateAvailable;
-    doc["latest_version"] = check.latestVersion;
-    doc["notes"] = check.notes;
+    writeOtaCheckJson(doc, snap);
     sendJson(req, 200, doc);
   });
 

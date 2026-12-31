@@ -177,35 +177,32 @@
       $('otaCurrentVersion').textContent = `v${s.firmware_version || '0.1.0'}`;
       $('wifiCurrentSsid').textContent = s.wifi_ssid || '—';
 
-      const otaBox = $('otaStatusBox');
       const checkBtn = $('checkOtaBtn');
+      const confirmWrap = $('otaConfirmActions');
       const installBtn = $('installOtaBtn');
       if (s.overlay && s.overlay.type === 'ota') {
         state.otaInstalling = true;
         if (!state.preOtaVersion) state.preOtaVersion = s.firmware_version || null;
         if (!state.otaStartedAt) state.otaStartedAt = Date.now();
         const pct = Math.max(0, Math.min(100, Number(s.overlay.progress ?? 0)));
-        if (otaBox) {
-          otaBox.classList.remove('hidden');
-          otaBox.textContent = t('installingUpdatePct', { pct });
+        const rebootIn = Number(s.overlay.reboot_in_s || 0);
+        if (rebootIn > 0) {
+          renderOtaBanner('ok', t('otaRebootingMsg', { sec: rebootIn }), '', false);
+        } else {
+          const target = s.overlay.target_version ? `v${s.firmware_version || ''} → v${s.overlay.target_version}` : '';
+          renderOtaBanner('checking', t('installingUpdatePct', { pct }), target, false);
         }
         if (checkBtn) checkBtn.disabled = true;
-        if (installBtn) {
-          installBtn.disabled = true;
-          installBtn.textContent = t('installingUpdatePct', { pct });
-        }
+        if (confirmWrap) confirmWrap.classList.add('hidden');
       } else if (state.otaInstalling) {
         if (s.ota_error) {
           state.otaInstalling = false;
           state.otaStartedAt = 0;
-          if (otaBox) {
-            otaBox.classList.remove('hidden');
-            otaBox.textContent = t('errorPrefix') + s.ota_error;
-          }
+          renderOtaBanner('error', t('otaCheckFailedMsg', { error: s.ota_error }), '', false);
           if (checkBtn) checkBtn.disabled = false;
           if (installBtn) {
             installBtn.disabled = false;
-            installBtn.textContent = t('installUpdateBtn');
+            installBtn.textContent = t('confirmInstallBtn');
           }
         } else if (
           (state.preOtaVersion && s.firmware_version && s.firmware_version !== state.preOtaVersion) ||
@@ -1298,6 +1295,22 @@
     }
   }
 
+  function renderOtaBanner(kind, title, detailLines = [], showConfirm = false) {
+    const box = $('otaStatusBox');
+    const actions = $('otaConfirmActions');
+    if (box) {
+      box.className = `ota-status ${kind}`;
+      const details = Array.isArray(detailLines)
+        ? detailLines.filter(Boolean)
+        : (detailLines ? [String(detailLines)] : []);
+      box.innerHTML = `<div class="ota-status-title">${escapeHtml(title)}</div>` +
+        details.map((line) => `<div class="ota-status-detail">${escapeHtml(line)}</div>`).join('');
+    }
+    if (actions) {
+      actions.classList.toggle('hidden', !showConfirm);
+    }
+  }
+
   function escapeHtml(str) {
     return String(str)
       .replaceAll('&', '&amp;')
@@ -1561,23 +1574,35 @@
 
     $('checkOtaBtn').addEventListener('click', async () => {
       const btn = $('checkOtaBtn');
-      const box = $('otaStatusBox');
       btn.disabled = true;
       btn.textContent = t('checkingUpdates');
+      renderOtaBanner('checking', t('checkingGithubMsg'), '', false);
       try {
-        const res = await api('/api/ota/check');
-        box.classList.remove('hidden');
-        if (res.update_available) {
-          box.textContent = t('updateAvailableMsg', {
-            version: res.latest_version,
-            notes: res.notes || ''
+        let res = await api('/api/ota/check', { method: 'POST', body: '{}' });
+        for (let attempt = 0; res.state === 'checking' && attempt < 40; attempt++) {
+          await new Promise((r) => setTimeout(r, 600));
+          res = await api('/api/ota/check');
+        }
+        if (res.state === 'update_available' || res.update_available) {
+          const title = t('updateAvailableTitle', {
+            current: res.current_version || (state.status && state.status.firmware_version) || '0.0.0',
+            latest: res.latest_version || ''
           });
-          $('installOtaBtn').classList.remove('hidden');
+          const details = [];
+          if (res.notes) details.push(res.notes);
+          details.push(t('updateConfirmPrompt'));
+          renderOtaBanner('update', title, details, true);
+        } else if (res.state === 'up_to_date') {
+          renderOtaBanner('ok', t('upToDateTitle'), t('upToDateMsg', { version: res.current_version || '' }), false);
+        } else if (res.state === 'checking') {
+          renderOtaBanner('error', t('otaCheckFailedMsg', { error: 'Timed out waiting for GitHub Releases' }), '', false);
         } else {
-          box.textContent = t('upToDateMsg', { version: res.current_version });
-          $('installOtaBtn').classList.add('hidden');
+          const errMsg = res.error || 'Unknown error';
+          renderOtaBanner('error', t('otaCheckFailedMsg', { error: errMsg }), '', false);
+          showToast(t('errorPrefix') + errMsg, true);
         }
       } catch (err) {
+        renderOtaBanner('error', t('otaCheckFailedMsg', { error: err.message }), '', false);
         showToast(t('errorPrefix') + err.message, true);
       } finally {
         btn.disabled = false;
@@ -1585,27 +1610,30 @@
       }
     });
 
+    $('cancelOtaBtn').addEventListener('click', () => {
+      $('otaConfirmActions').classList.add('hidden');
+      $('otaStatusBox').classList.add('hidden');
+    });
+
     $('installOtaBtn').addEventListener('click', async () => {
       const btn = $('installOtaBtn');
       const checkBtn = $('checkOtaBtn');
-      const box = $('otaStatusBox');
       btn.disabled = true;
       checkBtn.disabled = true;
-      btn.textContent = t('installingUpdatePct', { pct: 0 });
+      $('otaConfirmActions').classList.add('hidden');
       state.preOtaVersion = state.status ? state.status.firmware_version : null;
+      renderOtaBanner('checking', t('installingUpdatePct', { pct: 0 }), '', false);
       try {
         await api('/api/ota/install', { method: 'POST', body: '{}' });
         state.otaInstalling = true;
         state.otaStartedAt = Date.now();
-        box.classList.remove('hidden');
-        box.textContent = t('installingUpdatePct', { pct: 0 });
         showToast(t('installingUpdate'));
       } catch (err) {
         state.otaInstalling = false;
         state.otaStartedAt = 0;
         btn.disabled = false;
         checkBtn.disabled = false;
-        btn.textContent = t('installUpdateBtn');
+        renderOtaBanner('error', t('otaCheckFailedMsg', { error: err.message }), '', false);
         showToast(t('errorPrefix') + err.message, true);
       }
     });

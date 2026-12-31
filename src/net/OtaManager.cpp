@@ -16,9 +16,7 @@ void OtaManager::begin(AsyncWebServer& server, DisplayEngine& display, ConfigMan
   _cfg = &cfg;
   _bootMs = millis();
 
-  if (_checkMutex == nullptr) _checkMutex = xSemaphoreCreateMutex();
-  if (_checkDoneSem == nullptr) _checkDoneSem = xSemaphoreCreateBinary();
-  if (_errMutex == nullptr) _errMutex = xSemaphoreCreateMutex();
+  if (_stateMutex == nullptr) _stateMutex = xSemaphoreCreateMutex();
 
   ElegantOTA.begin(&server);
   ElegantOTA.onStart([this]() {
@@ -27,10 +25,7 @@ void OtaManager::begin(AsyncWebServer& server, DisplayEngine& display, ConfigMan
       Update.abort();
     }
     setLastError("");
-    if (_errMutex && xSemaphoreTake(_errMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
-      _targetVersion = "";
-      xSemaphoreGive(_errMutex);
-    }
+    setTargetVersion("");
     _rebootCountdownSec = 0;
     _updating = true;
     _progress = 0;
@@ -69,26 +64,33 @@ void OtaManager::loop(uint32_t nowMs) {
 
 String OtaManager::targetVersion() const {
   String out;
-  if (_errMutex && xSemaphoreTake(_errMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+  if (_stateMutex && xSemaphoreTake(_stateMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
     out = _targetVersion;
-    xSemaphoreGive(_errMutex);
+    xSemaphoreGive(_stateMutex);
   }
   return out;
 }
 
+void OtaManager::setTargetVersion(const String& ver) {
+  if (_stateMutex && xSemaphoreTake(_stateMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+    _targetVersion = ver;
+    xSemaphoreGive(_stateMutex);
+  }
+}
+
 String OtaManager::lastError() const {
   String out;
-  if (_errMutex && xSemaphoreTake(_errMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+  if (_stateMutex && xSemaphoreTake(_stateMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
     out = _lastError;
-    xSemaphoreGive(_errMutex);
+    xSemaphoreGive(_stateMutex);
   }
   return out;
 }
 
 void OtaManager::setLastError(const String& err) {
-  if (_errMutex && xSemaphoreTake(_errMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+  if (_stateMutex && xSemaphoreTake(_stateMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
     _lastError = err;
-    xSemaphoreGive(_errMutex);
+    xSemaphoreGive(_stateMutex);
   }
 }
 
@@ -99,6 +101,21 @@ String OtaManager::normalizeVersion(String raw) {
     raw.trim();
   }
   return raw;
+}
+
+String OtaManager::resolveRedirectLocation(const String& currentUrl, const String& location) {
+  if (location.startsWith("https://") || location.startsWith("http://")) {
+    return location;
+  }
+  if (location.startsWith("/")) {
+    int schemeEnd = currentUrl.indexOf("://");
+    if (schemeEnd > 0) {
+      int pathStart = currentUrl.indexOf('/', schemeEnd + 3);
+      String origin = (pathStart > 0) ? currentUrl.substring(0, pathStart) : currentUrl;
+      return origin + location;
+    }
+  }
+  return location;
 }
 
 int OtaManager::compareSemver(const String& a, const String& b) {
@@ -114,17 +131,78 @@ int OtaManager::compareSemver(const String& a, const String& b) {
   return 0;
 }
 
+OtaCheckResult OtaManager::checkSnapshot() const {
+  OtaCheckResult out;
+  if (_stateMutex && xSemaphoreTake(_stateMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+    out = _lastCheckResult;
+    xSemaphoreGive(_stateMutex);
+  }
+  return out;
+}
+
 void OtaManager::checkOtaTask(void* param) {
   OtaManager* self = static_cast<OtaManager*>(param);
-  self->_lastCheckResult = self->fetchManifestOnWorker();
-  if (self->_checkDoneSem != nullptr) {
-    xSemaphoreGive(self->_checkDoneSem);
+  OtaCheckResult res = self->fetchManifestOnWorker();
+  if (self->_stateMutex && xSemaphoreTake(self->_stateMutex, pdMS_TO_TICKS(500)) == pdTRUE) {
+    self->_lastCheckResult = res;
+    self->_checkRunning = false;
+    xSemaphoreGive(self->_stateMutex);
+  } else {
+    self->_checkRunning = false;
   }
   vTaskDelete(nullptr);
 }
 
+bool OtaManager::startGithubCheck() {
+  if (_updating) {
+    if (_stateMutex && xSemaphoreTake(_stateMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+      _lastCheckResult = OtaCheckResult{};
+      _lastCheckResult.state = OtaCheckState::ERROR;
+      _lastCheckResult.error = "Update already in progress";
+      xSemaphoreGive(_stateMutex);
+    }
+    return false;
+  }
+  if (_stateMutex == nullptr) return false;
+
+  if (xSemaphoreTake(_stateMutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+    return false;
+  }
+  if (_checkRunning) {
+    xSemaphoreGive(_stateMutex);
+    return true;
+  }
+  _checkRunning = true;
+  _lastCheckResult = OtaCheckResult{};
+  _lastCheckResult.state = OtaCheckState::CHECKING;
+  xSemaphoreGive(_stateMutex);
+
+  BaseType_t ok = xTaskCreatePinnedToCore(
+    checkOtaTask,
+    "OtaCheckTask",
+    16384,
+    this,
+    1,
+    nullptr,
+    0
+  );
+  if (ok != pdPASS) {
+    if (xSemaphoreTake(_stateMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+      _checkRunning = false;
+      _lastCheckResult = OtaCheckResult{};
+      _lastCheckResult.state = OtaCheckState::ERROR;
+      _lastCheckResult.error = "Failed to launch OTA check task";
+      xSemaphoreGive(_stateMutex);
+    }
+    return false;
+  }
+  return true;
+}
+
 OtaCheckResult OtaManager::fetchManifestOnWorker() {
   OtaCheckResult res;
+  res.state = OtaCheckState::ERROR;
+
   if (WiFi.status() != WL_CONNECTED) {
     res.error = "Wi-Fi not connected";
     return res;
@@ -136,34 +214,73 @@ OtaCheckResult OtaManager::fetchManifestOnWorker() {
     return res;
   }
 
-  std::unique_ptr<WiFiClientSecure> client(new WiFiClientSecure());
-  if (!client) {
-    res.error = "Out of memory initializing TLS client";
-    return res;
-  }
-  client->setInsecure();
-  client->setTimeout(10000);
+  String url = MOSAICOS_OTA_MANIFEST_URL;
+  String body;
+  bool gotBody = false;
 
-  HTTPClient http;
-  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-  http.setTimeout(10000);
+  for (int hop = 0; hop < 6; hop++) {
+    std::unique_ptr<WiFiClientSecure> client(new WiFiClientSecure());
+    if (!client) {
+      res.error = "Out of memory initializing TLS client";
+      return res;
+    }
+    client->setInsecure();
+    client->setTimeout(10);          // seconds
+    client->setHandshakeTimeout(10); // seconds
 
-  if (!http.begin(*client, MOSAICOS_OTA_MANIFEST_URL)) {
-    res.error = "Invalid OTA manifest URL";
-    return res;
-  }
-  http.setUserAgent(MOSAICOS_USER_AGENT);
-  http.addHeader("Accept", "application/json");
+    HTTPClient http;
+    http.useHTTP10(true);
+    http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+    http.setTimeout(10000); // milliseconds
 
-  int code = http.GET();
-  if (code != HTTP_CODE_OK) {
+    const char* hdrs[] = { "Location" };
+    http.collectHeaders(hdrs, 1);
+
+    if (!http.begin(*client, url)) {
+      res.error = "Invalid OTA manifest URL";
+      return res;
+    }
+    http.setUserAgent(MOSAICOS_USER_AGENT);
+    http.addHeader("Accept", "application/json");
+
+    int code = http.GET();
+    Serial.printf("[OTA] Check hop %d -> HTTP %d\n", hop, code);
+
+    if (code == HTTP_CODE_MOVED_PERMANENTLY ||
+        code == HTTP_CODE_FOUND ||
+        code == HTTP_CODE_SEE_OTHER ||
+        code == HTTP_CODE_TEMPORARY_REDIRECT ||
+        code == HTTP_CODE_PERMANENT_REDIRECT) {
+      String loc = http.header("Location");
+      loc.trim();
+      http.end();
+      client.reset();
+      if (loc.isEmpty()) {
+        res.error = "Empty redirect Location";
+        return res;
+      }
+      url = resolveRedirectLocation(url, loc);
+      continue;
+    }
+
+    if (code == HTTP_CODE_OK) {
+      body = http.getString();
+      http.end();
+      client.reset();
+      gotBody = true;
+      break;
+    }
+
     res.error = "Manifest HTTP error " + String(code);
     http.end();
+    client.reset();
     return res;
   }
 
-  String body = http.getString();
-  http.end();
+  if (!gotBody) {
+    res.error = "Too many redirects fetching manifest";
+    return res;
+  }
 
   JsonDocument doc;
   if (deserializeJson(doc, body) != DeserializationError::Ok) {
@@ -185,46 +302,10 @@ OtaCheckResult OtaManager::fetchManifestOnWorker() {
   res.updateAvailable = !res.binUrl.isEmpty() &&
                         !res.latestVersion.isEmpty() &&
                         compareSemver(MOSAICOS_VERSION, res.latestVersion) < 0;
+  res.state = res.updateAvailable ? OtaCheckState::UPDATE_AVAILABLE : OtaCheckState::UP_TO_DATE;
+  Serial.printf("[OTA] Check complete: current=%s latest=%s available=%d\n",
+                MOSAICOS_VERSION, res.latestVersion.c_str(), res.updateAvailable ? 1 : 0);
   return res;
-}
-
-OtaCheckResult OtaManager::checkGithubUpdate() {
-  OtaCheckResult errRes;
-  if (_updating) {
-    errRes.error = "Update already in progress";
-    return errRes;
-  }
-  if (_checkMutex == nullptr || _checkDoneSem == nullptr) {
-    errRes.error = "OTA manager not initialized";
-    return errRes;
-  }
-  if (xSemaphoreTake(_checkMutex, pdMS_TO_TICKS(25000)) != pdTRUE) {
-    errRes.error = "OTA check already in progress";
-    return errRes;
-  }
-
-  xSemaphoreTake(_checkDoneSem, 0);
-  _lastCheckResult = OtaCheckResult{};
-
-  BaseType_t ok = xTaskCreatePinnedToCore(
-    checkOtaTask,
-    "OtaCheckTask",
-    16384,
-    this,
-    1,
-    nullptr,
-    0
-  );
-  if (ok != pdPASS) {
-    xSemaphoreGive(_checkMutex);
-    errRes.error = "Failed to launch OTA check task";
-    return errRes;
-  }
-
-  xSemaphoreTake(_checkDoneSem, portMAX_DELAY);
-  OtaCheckResult result = _lastCheckResult;
-  xSemaphoreGive(_checkMutex);
-  return result;
 }
 
 bool OtaManager::startPullOta(String& errOut) {
@@ -233,25 +314,18 @@ bool OtaManager::startPullOta(String& errOut) {
     return false;
   }
 
-  OtaCheckResult check = checkGithubUpdate();
-  if (!check.ok) {
-    errOut = check.error;
-    return false;
-  }
-  if (!check.updateAvailable || check.binUrl.isEmpty()) {
-    errOut = "No newer firmware available";
+  OtaCheckResult cached = checkSnapshot();
+  if (cached.state != OtaCheckState::UPDATE_AVAILABLE || cached.binUrl.isEmpty()) {
+    errOut = "Check for updates first — no update ready";
     return false;
   }
 
-  _pendingBinUrl = check.binUrl;
-  _pendingFirmwareMd5 = check.firmwareMd5;
-  _pendingLittlefsUrl = check.littlefsUrl;
-  _pendingLittlefsMd5 = check.littlefsMd5;
+  _pendingBinUrl = cached.binUrl;
+  _pendingFirmwareMd5 = cached.firmwareMd5;
+  _pendingLittlefsUrl = cached.littlefsUrl;
+  _pendingLittlefsMd5 = cached.littlefsMd5;
   setLastError("");
-  if (_errMutex && xSemaphoreTake(_errMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
-    _targetVersion = check.latestVersion;
-    xSemaphoreGive(_errMutex);
-  }
+  setTargetVersion(cached.latestVersion);
   _rebootCountdownSec = 0;
   _updating = true;
   _progress = 0;
@@ -274,7 +348,7 @@ bool OtaManager::startPullOta(String& errOut) {
 }
 
 bool OtaManager::flashPartitionFromUrl(
-  const String& url,
+  const String& initialUrl,
   const String& expectedMd5,
   int cmd,
   uint8_t progStart,
@@ -287,68 +361,102 @@ bool OtaManager::flashPartitionFromUrl(
     return false;
   }
 
-  std::unique_ptr<WiFiClientSecure> client(new WiFiClientSecure());
-  if (!client) {
-    errOut = "Out of memory initializing TLS client";
-    return false;
-  }
-  client->setInsecure();
-  client->setTimeout(20000);
-
-  HTTPClient http;
-  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-  http.setTimeout(20000);
-
-  if (!http.begin(*client, url)) {
-    errOut = "Invalid OTA asset URL";
-    return false;
-  }
-  http.setUserAgent(MOSAICOS_USER_AGENT);
-
-  int code = http.GET();
-  int contentLen = http.getSize();
-  if (code != HTTP_CODE_OK || contentLen <= 0) {
-    errOut = "Asset HTTP error " + String(code);
-    http.end();
-    return false;
-  }
-
-  // Keep internal-SRAM HUB75 DMA active so live OTA progress renders during flash writes
-  if (cmd == U_SPIFFS) {
-    LittleFS.end();
-  }
-
-  if (!Update.begin(static_cast<size_t>(contentLen), cmd)) {
-    errOut = String("Update.begin failed: ") + Update.errorString();
-    http.end();
-    return false;
-  }
-
-  if (expectedMd5.length() == 32 && !Update.setMD5(expectedMd5.c_str())) {
-    errOut = "Invalid expected MD5 checksum";
-    Update.abort();
-    http.end();
-    return false;
-  }
-
-  Update.onProgress([this, progStart, progSpan](size_t cur, size_t tot) {
-    if (tot > 0) {
-      uint32_t scaled = progStart + ((static_cast<uint64_t>(cur) * progSpan) / tot);
-      _progress = static_cast<uint8_t>(min<uint32_t>(100, scaled));
+  String url = initialUrl;
+  for (int hop = 0; hop < 6; hop++) {
+    std::unique_ptr<WiFiClientSecure> client(new WiFiClientSecure());
+    if (!client) {
+      errOut = "Out of memory initializing TLS client";
+      return false;
     }
-  });
+    client->setInsecure();
+    client->setTimeout(20);          // seconds
+    client->setHandshakeTimeout(12); // seconds
 
-  WiFiClient* stream = http.getStreamPtr();
-  size_t written = Update.writeStream(*stream);
-  bool finished = (written == static_cast<size_t>(contentLen)) && Update.end(true);
-  if (!finished) {
-    errOut = String("Flash write failed: ") + Update.errorString();
-    if (Update.isRunning()) {
+    HTTPClient http;
+    http.useHTTP10(true);
+    http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+    http.setTimeout(20000); // milliseconds
+
+    const char* hdrs[] = { "Location" };
+    http.collectHeaders(hdrs, 1);
+
+    if (!http.begin(*client, url)) {
+      errOut = "Invalid OTA asset URL";
+      return false;
+    }
+    http.setUserAgent(MOSAICOS_USER_AGENT);
+
+    int code = http.GET();
+    Serial.printf("[OTA] Asset hop %d (cmd=%d) -> HTTP %d\n", hop, cmd, code);
+
+    if (code == HTTP_CODE_MOVED_PERMANENTLY ||
+        code == HTTP_CODE_FOUND ||
+        code == HTTP_CODE_SEE_OTHER ||
+        code == HTTP_CODE_TEMPORARY_REDIRECT ||
+        code == HTTP_CODE_PERMANENT_REDIRECT) {
+      String loc = http.header("Location");
+      loc.trim();
+      http.end();
+      client.reset();
+      if (loc.isEmpty()) {
+        errOut = "Empty redirect Location";
+        return false;
+      }
+      url = resolveRedirectLocation(url, loc);
+      continue;
+    }
+
+    int contentLen = http.getSize();
+    if (code != HTTP_CODE_OK || contentLen <= 0) {
+      errOut = "Asset HTTP error " + String(code);
+      http.end();
+      client.reset();
+      return false;
+    }
+
+    // Keep internal-SRAM HUB75 DMA active so live OTA progress renders during flash writes
+    if (cmd == U_SPIFFS) {
+      LittleFS.end();
+    }
+
+    if (!Update.begin(static_cast<size_t>(contentLen), cmd)) {
+      errOut = String("Update.begin failed: ") + Update.errorString();
+      http.end();
+      client.reset();
+      return false;
+    }
+
+    if (expectedMd5.length() == 32 && !Update.setMD5(expectedMd5.c_str())) {
+      errOut = "Invalid expected MD5 checksum";
       Update.abort();
+      http.end();
+      client.reset();
+      return false;
     }
+
+    Update.onProgress([this, progStart, progSpan](size_t cur, size_t tot) {
+      if (tot > 0) {
+        uint32_t scaled = progStart + ((static_cast<uint64_t>(cur) * progSpan) / tot);
+        _progress = static_cast<uint8_t>(min<uint32_t>(100, scaled));
+      }
+    });
+
+    WiFiClient* stream = http.getStreamPtr();
+    size_t written = Update.writeStream(*stream);
+    bool finished = (written == static_cast<size_t>(contentLen)) && Update.end(true);
+    if (!finished) {
+      errOut = String("Flash write failed: ") + Update.errorString();
+      if (Update.isRunning()) {
+        Update.abort();
+      }
+    }
+    http.end();
+    client.reset();
+    return finished;
   }
-  http.end();
-  return finished;
+
+  errOut = "Too many redirects downloading asset";
+  return false;
 }
 
 void OtaManager::pullOtaTask(void* param) {
@@ -365,10 +473,7 @@ void OtaManager::pullOtaTask(void* param) {
     if (!self->flashPartitionFromUrl(self->_pendingLittlefsUrl, self->_pendingLittlefsMd5, U_SPIFFS, 0, 45, err)) {
       Serial.printf("[OTA] LittleFS update failed: %s\n", err.c_str());
       self->setLastError(err.isEmpty() ? "LittleFS update failed" : err);
-      if (self->_errMutex && xSemaphoreTake(self->_errMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
-        self->_targetVersion = "";
-        xSemaphoreGive(self->_errMutex);
-      }
+      self->setTargetVersion("");
       self->_rebootCountdownSec = 0;
       LittleFS.begin(false);
       self->_updating = false;
@@ -389,10 +494,7 @@ void OtaManager::pullOtaTask(void* param) {
   if (!self->flashPartitionFromUrl(self->_pendingBinUrl, self->_pendingFirmwareMd5, U_FLASH, fwStart, fwSpan, err)) {
     Serial.printf("[OTA] Firmware update failed: %s\n", err.c_str());
     self->setLastError(err.isEmpty() ? "Firmware update failed" : err);
-    if (self->_errMutex && xSemaphoreTake(self->_errMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
-      self->_targetVersion = "";
-      xSemaphoreGive(self->_errMutex);
-    }
+    self->setTargetVersion("");
     self->_rebootCountdownSec = 0;
     LittleFS.begin(false);
     self->_updating = false;

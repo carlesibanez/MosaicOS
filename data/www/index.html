@@ -331,10 +331,13 @@
             <span data-i18n="releaseSourceLabel">Official Repository</span>
             <a href="https://github.com/carlesibanez/MosaicOS/releases" target="_blank" rel="noopener" class="mono" style="color:var(--accent);text-decoration:none;">carlesibanez/MosaicOS</a>
           </div>
-          <div id="otaStatusBox" class="field-hint hidden" style="margin:8px 0;"></div>
+          <div id="otaStatusBox" class="ota-status hidden" role="status" aria-live="polite"></div>
+          <div id="otaConfirmActions" class="ota-confirm-actions hidden">
+            <button type="button" id="installOtaBtn" class="btn btn-primary" data-i18n="confirmInstallBtn">Confirm &amp; Install</button>
+            <button type="button" id="cancelOtaBtn" class="btn" data-i18n="cancelBtn">Cancel</button>
+          </div>
           <div class="field" style="display:flex;gap:8px;flex-wrap:wrap;">
             <button type="button" id="checkOtaBtn" class="btn btn-primary" data-i18n="checkUpdatesBtn">Check for Updates</button>
-            <button type="button" id="installOtaBtn" class="btn hidden" data-i18n="installUpdateBtn">Install Update</button>
           </div>
           <hr class="divider">
           <a href="/update" class="btn btn-sm" data-i18n="localOtaLink">Open Local LAN Upload (/update)</a>
