@@ -78,6 +78,7 @@ private:
 
   mutable SemaphoreHandle_t _stateMutex = nullptr;
   bool _checkRunning = false;
+  bool _checkTaskUsesCaps = false;
   OtaCheckResult _lastCheckResult;
   String _targetVersion;
   String _lastError;

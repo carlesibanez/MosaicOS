@@ -2,6 +2,7 @@
 #include "version.h"
 #include <LittleFS.h>
 #include <ArduinoJson.h>
+#include <esp_heap_caps.h>
 #include <string>
 
 void WebApiServer::begin(
@@ -80,6 +81,8 @@ void WebApiServer::fillStatusJson(JsonDocument& doc) const {
   doc["home_lat"] = sys.homeLat;
   doc["home_lon"] = sys.homeLon;
   doc["firmware_version"] = MOSAICOS_VERSION;
+  doc["free_heap_internal"] = static_cast<uint32_t>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+  doc["free_psram"] = static_cast<uint32_t>(ESP.getFreePsram());
 
   if (_clockApp) {
     JsonObject wObj = doc["weather"].to<JsonObject>();

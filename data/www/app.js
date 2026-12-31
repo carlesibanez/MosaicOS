@@ -41,7 +41,8 @@
     trackRouteResults: [],
     otaInstalling: false,
     preOtaVersion: null,
-    otaStartedAt: 0
+    otaStartedAt: 0,
+    statusRefreshing: false
   };
 
   const $ = (id) => document.getElementById(id);
@@ -87,22 +88,35 @@
   }
 
   async function api(path, options = {}) {
+    const { timeoutMs = 8000, ...fetchOptions } = options;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     const opts = {
       headers: { 'Content-Type': 'application/json' },
-      ...options
+      ...fetchOptions,
+      signal: controller.signal
     };
-    const res = await fetch(path, opts);
-    const text = await res.text();
-    let data = {};
     try {
-      data = text ? JSON.parse(text) : {};
-    } catch {
-      data = { error: text || `HTTP ${res.status}` };
+      const res = await fetch(path, opts);
+      const text = await res.text();
+      let data = {};
+      try {
+        data = text ? JSON.parse(text) : {};
+      } catch {
+        data = { error: text || `HTTP ${res.status}` };
+      }
+      if (!res.ok) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      return data;
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        throw new Error('Request timed out');
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
     }
-    if (!res.ok) {
-      throw new Error(data.error || `HTTP ${res.status}`);
-    }
-    return data;
   }
 
   function minsToTimeStr(mins) {
@@ -1283,17 +1297,23 @@
   }
 
   async function refreshStatus() {
-    const prevMode = state.status?.mode;
-    const s = await api('/api/status');
-    state.status = s;
-    if (s.language && s.language !== state.lang && !state.settingsDirty) {
-      state.lang = s.language;
-      applyTranslations();
-    } else {
-      renderStatus();
-    }
-    if (prevMode && prevMode !== s.mode && s.mode === 'sta') {
-      await refreshAll();
+    if (state.statusRefreshing) return;
+    state.statusRefreshing = true;
+    try {
+      const prevMode = state.status?.mode;
+      const s = await api('/api/status', { timeoutMs: 5000 });
+      state.status = s;
+      if (s.language && s.language !== state.lang && !state.settingsDirty) {
+        state.lang = s.language;
+        applyTranslations();
+      } else {
+        renderStatus();
+      }
+      if (prevMode && prevMode !== s.mode && s.mode === 'sta') {
+        await refreshAll();
+      }
+    } finally {
+      state.statusRefreshing = false;
     }
   }
 

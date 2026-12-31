@@ -8,6 +8,7 @@
 #include <WiFiClientSecure.h>
 #include <Update.h>
 #include <LittleFS.h>
+#include <esp_heap_caps.h>
 #include <esp_ota_ops.h>
 #include <memory>
 
@@ -142,15 +143,21 @@ OtaCheckResult OtaManager::checkSnapshot() const {
 
 void OtaManager::checkOtaTask(void* param) {
   OtaManager* self = static_cast<OtaManager*>(param);
+  bool usesCaps = self->_checkTaskUsesCaps;
   OtaCheckResult res = self->fetchManifestOnWorker();
   if (self->_stateMutex && xSemaphoreTake(self->_stateMutex, pdMS_TO_TICKS(500)) == pdTRUE) {
+    usesCaps = self->_checkTaskUsesCaps;
     self->_lastCheckResult = res;
     self->_checkRunning = false;
     xSemaphoreGive(self->_stateMutex);
   } else {
     self->_checkRunning = false;
   }
-  vTaskDelete(nullptr);
+  if (usesCaps) {
+    vTaskDeleteWithCaps(nullptr);
+  } else {
+    vTaskDelete(nullptr);
+  }
 }
 
 bool OtaManager::startGithubCheck() {
@@ -177,15 +184,40 @@ bool OtaManager::startGithubCheck() {
   _lastCheckResult.state = OtaCheckState::CHECKING;
   xSemaphoreGive(_stateMutex);
 
-  BaseType_t ok = xTaskCreatePinnedToCore(
-    checkOtaTask,
-    "OtaCheckTask",
-    12288,
-    this,
-    1,
-    nullptr,
-    0
-  );
+  BaseType_t ok = pdFAIL;
+  bool usedCaps = false;
+  if (psramFound()) {
+    ok = xTaskCreatePinnedToCoreWithCaps(
+      checkOtaTask,
+      "OtaCheckTask",
+      12288,
+      this,
+      1,
+      nullptr,
+      0,
+      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT
+    );
+    if (ok == pdPASS) {
+      usedCaps = true;
+    }
+  }
+  if (ok != pdPASS) {
+    ok = xTaskCreatePinnedToCore(
+      checkOtaTask,
+      "OtaCheckTask",
+      12288,
+      this,
+      1,
+      nullptr,
+      0
+    );
+  }
+  if (ok == pdPASS) {
+    if (xSemaphoreTake(_stateMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+      _checkTaskUsesCaps = usedCaps;
+      xSemaphoreGive(_stateMutex);
+    }
+  }
   if (ok != pdPASS) {
     if (xSemaphoreTake(_stateMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
       _checkRunning = false;
@@ -251,7 +283,11 @@ OtaCheckResult OtaManager::fetchManifestOnWorker() {
       http.addHeader("Accept", "application/json");
 
       code = http.GET();
-      Serial.printf("[OTA] Check hop %d -> HTTP %d (heap=%u)\n", hop, code, ESP.getFreeHeap());
+      Serial.printf("[OTA] Check hop %d -> HTTP %d (heap=%u, internal=%u, psram=%u)\n",
+                    hop, code,
+                    static_cast<unsigned>(ESP.getFreeHeap()),
+                    static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+                    static_cast<unsigned>(ESP.getFreePsram()));
 
       if (code == HTTP_CODE_MOVED_PERMANENTLY ||
           code == HTTP_CODE_FOUND ||
@@ -268,8 +304,11 @@ OtaCheckResult OtaManager::fetchManifestOnWorker() {
       } else if (code < 0) {
         char sslErr[96] = {};
         int tlsCode = client->lastError(sslErr, sizeof(sslErr));
-        Serial.printf("[OTA] Check hop %d failed: HTTP %d, tls=%d (%s), heap=%u\n",
-                      hop, code, tlsCode, sslErr, ESP.getFreeHeap());
+        Serial.printf("[OTA] Check hop %d failed: HTTP %d, tls=%d (%s), heap=%u, internal=%u, psram=%u\n",
+                      hop, code, tlsCode, sslErr,
+                      static_cast<unsigned>(ESP.getFreeHeap()),
+                      static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+                      static_cast<unsigned>(ESP.getFreePsram()));
         errDetail = (tlsCode != 0 && sslErr[0] != '\0')
           ? String(sslErr)
           : String("HTTP ") + String(code);
@@ -353,7 +392,7 @@ bool OtaManager::startPullOta(String& errOut) {
   BaseType_t ok = xTaskCreatePinnedToCore(
     pullOtaTask,
     "PullOtaTask",
-    16384,
+    12288,
     this,
     1,
     nullptr,
@@ -414,8 +453,11 @@ bool OtaManager::flashPartitionFromUrl(
       http.setUserAgent(MOSAICOS_USER_AGENT);
 
       int code = http.GET();
-      Serial.printf("[OTA] Asset hop %d (cmd=%d) -> HTTP %d (heap=%u)\n",
-                    hop, cmd, code, ESP.getFreeHeap());
+      Serial.printf("[OTA] Asset hop %d (cmd=%d) -> HTTP %d (heap=%u, internal=%u, psram=%u)\n",
+                    hop, cmd, code,
+                    static_cast<unsigned>(ESP.getFreeHeap()),
+                    static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+                    static_cast<unsigned>(ESP.getFreePsram()));
 
       if (code == HTTP_CODE_MOVED_PERMANENTLY ||
           code == HTTP_CODE_FOUND ||
@@ -432,8 +474,11 @@ bool OtaManager::flashPartitionFromUrl(
           if (code < 0) {
             char sslErr[96] = {};
             int tlsCode = client->lastError(sslErr, sizeof(sslErr));
-            Serial.printf("[OTA] Asset hop %d failed: HTTP %d, tls=%d (%s), heap=%u\n",
-                          hop, code, tlsCode, sslErr, ESP.getFreeHeap());
+            Serial.printf("[OTA] Asset hop %d failed: HTTP %d, tls=%d (%s), heap=%u, internal=%u, psram=%u\n",
+                          hop, code, tlsCode, sslErr,
+                          static_cast<unsigned>(ESP.getFreeHeap()),
+                          static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+                          static_cast<unsigned>(ESP.getFreePsram()));
             errOut = (tlsCode != 0 && sslErr[0] != '\0')
               ? ("Asset fetch failed: " + String(sslErr))
               : ("Asset HTTP error " + String(code));
