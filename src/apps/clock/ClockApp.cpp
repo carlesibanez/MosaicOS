@@ -171,7 +171,6 @@ bool ClockApp::fetchMetNorway(double lat, double lon, WeatherSnapshot& out) {
     Serial.printf("[ClockApp] met.no HTTP %d\n", code);
     setErr("http:" + String(code));
     http.end();
-    client.reset();
     return false;
   }
 
@@ -187,7 +186,6 @@ bool ClockApp::fetchMetNorway(double lat, double lon, WeatherSnapshot& out) {
     total += n;
   }
   http.end();
-  client.reset();
   buf[total] = '\0';
 
   if (total < 200) {

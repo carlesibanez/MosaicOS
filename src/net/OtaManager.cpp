@@ -180,7 +180,7 @@ bool OtaManager::startGithubCheck() {
   BaseType_t ok = xTaskCreatePinnedToCore(
     checkOtaTask,
     "OtaCheckTask",
-    16384,
+    12288,
     this,
     1,
     nullptr,
@@ -225,36 +225,60 @@ OtaCheckResult OtaManager::fetchManifestOnWorker() {
       return res;
     }
     client->setInsecure();
-    client->setTimeout(10);          // seconds
-    client->setHandshakeTimeout(10); // seconds
+    client->setTimeout(10000);       // milliseconds
+    client->setHandshakeTimeout(15); // seconds
 
-    HTTPClient http;
-    http.useHTTP10(true);
-    http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
-    http.setTimeout(10000); // milliseconds
+    int code = 0;
+    String loc;
+    String errDetail;
+    bool redirect = false;
 
-    const char* hdrs[] = { "Location" };
-    http.collectHeaders(hdrs, 1);
+    {
+      HTTPClient http;
+      http.useHTTP10(true);
+      http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+      http.setConnectTimeout(10000); // milliseconds
+      http.setTimeout(10000);        // milliseconds
 
-    if (!http.begin(*client, url)) {
-      res.error = "Invalid OTA manifest URL";
-      return res;
-    }
-    http.setUserAgent(MOSAICOS_USER_AGENT);
-    http.addHeader("Accept", "application/json");
+      const char* hdrs[] = { "Location" };
+      http.collectHeaders(hdrs, 1);
 
-    int code = http.GET();
-    Serial.printf("[OTA] Check hop %d -> HTTP %d\n", hop, code);
+      if (!http.begin(*client, url)) {
+        res.error = "Invalid OTA manifest URL";
+        return res;
+      }
+      http.setUserAgent(MOSAICOS_USER_AGENT);
+      http.addHeader("Accept", "application/json");
 
-    if (code == HTTP_CODE_MOVED_PERMANENTLY ||
-        code == HTTP_CODE_FOUND ||
-        code == HTTP_CODE_SEE_OTHER ||
-        code == HTTP_CODE_TEMPORARY_REDIRECT ||
-        code == HTTP_CODE_PERMANENT_REDIRECT) {
-      String loc = http.header("Location");
-      loc.trim();
+      code = http.GET();
+      Serial.printf("[OTA] Check hop %d -> HTTP %d (heap=%u)\n", hop, code, ESP.getFreeHeap());
+
+      if (code == HTTP_CODE_MOVED_PERMANENTLY ||
+          code == HTTP_CODE_FOUND ||
+          code == HTTP_CODE_SEE_OTHER ||
+          code == HTTP_CODE_TEMPORARY_REDIRECT ||
+          code == HTTP_CODE_PERMANENT_REDIRECT) {
+        loc = http.getLocation();
+        if (loc.isEmpty()) loc = http.header("Location");
+        loc.trim();
+        redirect = true;
+      } else if (code == HTTP_CODE_OK) {
+        body = http.getString();
+        gotBody = true;
+      } else if (code < 0) {
+        char sslErr[96] = {};
+        int tlsCode = client->lastError(sslErr, sizeof(sslErr));
+        Serial.printf("[OTA] Check hop %d failed: HTTP %d, tls=%d (%s), heap=%u\n",
+                      hop, code, tlsCode, sslErr, ESP.getFreeHeap());
+        errDetail = (tlsCode != 0 && sslErr[0] != '\0')
+          ? String(sslErr)
+          : String("HTTP ") + String(code);
+      }
+
       http.end();
-      client.reset();
+    } // http destroyed cleanly BEFORE client
+
+    if (redirect) {
       if (loc.isEmpty()) {
         res.error = "Empty redirect Location";
         return res;
@@ -263,17 +287,13 @@ OtaCheckResult OtaManager::fetchManifestOnWorker() {
       continue;
     }
 
-    if (code == HTTP_CODE_OK) {
-      body = http.getString();
-      http.end();
-      client.reset();
-      gotBody = true;
+    if (gotBody) {
       break;
     }
 
-    res.error = "Manifest HTTP error " + String(code);
-    http.end();
-    client.reset();
+    res.error = !errDetail.isEmpty()
+      ? ("Manifest fetch failed: " + errDetail)
+      : ("Manifest HTTP error " + String(code));
     return res;
   }
 
@@ -369,35 +389,97 @@ bool OtaManager::flashPartitionFromUrl(
       return false;
     }
     client->setInsecure();
-    client->setTimeout(20);          // seconds
-    client->setHandshakeTimeout(12); // seconds
+    client->setTimeout(20000);       // milliseconds
+    client->setHandshakeTimeout(15); // seconds
 
-    HTTPClient http;
-    http.useHTTP10(true);
-    http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
-    http.setTimeout(20000); // milliseconds
+    String loc;
+    bool redirect = false;
+    bool finished = false;
+    bool fatal = false;
 
-    const char* hdrs[] = { "Location" };
-    http.collectHeaders(hdrs, 1);
+    {
+      HTTPClient http;
+      http.useHTTP10(true);
+      http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+      http.setConnectTimeout(15000); // milliseconds
+      http.setTimeout(20000);        // milliseconds
 
-    if (!http.begin(*client, url)) {
-      errOut = "Invalid OTA asset URL";
-      return false;
-    }
-    http.setUserAgent(MOSAICOS_USER_AGENT);
+      const char* hdrs[] = { "Location" };
+      http.collectHeaders(hdrs, 1);
 
-    int code = http.GET();
-    Serial.printf("[OTA] Asset hop %d (cmd=%d) -> HTTP %d\n", hop, cmd, code);
+      if (!http.begin(*client, url)) {
+        errOut = "Invalid OTA asset URL";
+        return false;
+      }
+      http.setUserAgent(MOSAICOS_USER_AGENT);
 
-    if (code == HTTP_CODE_MOVED_PERMANENTLY ||
-        code == HTTP_CODE_FOUND ||
-        code == HTTP_CODE_SEE_OTHER ||
-        code == HTTP_CODE_TEMPORARY_REDIRECT ||
-        code == HTTP_CODE_PERMANENT_REDIRECT) {
-      String loc = http.header("Location");
-      loc.trim();
+      int code = http.GET();
+      Serial.printf("[OTA] Asset hop %d (cmd=%d) -> HTTP %d (heap=%u)\n",
+                    hop, cmd, code, ESP.getFreeHeap());
+
+      if (code == HTTP_CODE_MOVED_PERMANENTLY ||
+          code == HTTP_CODE_FOUND ||
+          code == HTTP_CODE_SEE_OTHER ||
+          code == HTTP_CODE_TEMPORARY_REDIRECT ||
+          code == HTTP_CODE_PERMANENT_REDIRECT) {
+        loc = http.getLocation();
+        if (loc.isEmpty()) loc = http.header("Location");
+        loc.trim();
+        redirect = true;
+      } else {
+        int contentLen = http.getSize();
+        if (code != HTTP_CODE_OK || contentLen <= 0) {
+          if (code < 0) {
+            char sslErr[96] = {};
+            int tlsCode = client->lastError(sslErr, sizeof(sslErr));
+            Serial.printf("[OTA] Asset hop %d failed: HTTP %d, tls=%d (%s), heap=%u\n",
+                          hop, code, tlsCode, sslErr, ESP.getFreeHeap());
+            errOut = (tlsCode != 0 && sslErr[0] != '\0')
+              ? ("Asset fetch failed: " + String(sslErr))
+              : ("Asset HTTP error " + String(code));
+          } else {
+            errOut = "Asset HTTP error " + String(code);
+          }
+          fatal = true;
+        } else {
+          // Keep internal-SRAM HUB75 DMA active so live OTA progress renders during flash writes
+          if (cmd == U_SPIFFS) {
+            LittleFS.end();
+          }
+
+          if (!Update.begin(static_cast<size_t>(contentLen), cmd)) {
+            errOut = String("Update.begin failed: ") + Update.errorString();
+            fatal = true;
+          } else if (expectedMd5.length() == 32 && !Update.setMD5(expectedMd5.c_str())) {
+            errOut = "Invalid expected MD5 checksum";
+            Update.abort();
+            fatal = true;
+          } else {
+            Update.onProgress([this, progStart, progSpan](size_t cur, size_t tot) {
+              if (tot > 0) {
+                uint32_t scaled = progStart + ((static_cast<uint64_t>(cur) * progSpan) / tot);
+                _progress = static_cast<uint8_t>(min<uint32_t>(100, scaled));
+              }
+            });
+
+            WiFiClient* stream = http.getStreamPtr();
+            size_t written = Update.writeStream(*stream);
+            finished = (written == static_cast<size_t>(contentLen)) && Update.end(true);
+            if (!finished) {
+              errOut = String("Flash write failed: ") + Update.errorString();
+              if (Update.isRunning()) {
+                Update.abort();
+              }
+              fatal = true;
+            }
+          }
+        }
+      }
+
       http.end();
-      client.reset();
+    } // http destroyed cleanly BEFORE client
+
+    if (redirect) {
       if (loc.isEmpty()) {
         errOut = "Empty redirect Location";
         return false;
@@ -406,52 +488,9 @@ bool OtaManager::flashPartitionFromUrl(
       continue;
     }
 
-    int contentLen = http.getSize();
-    if (code != HTTP_CODE_OK || contentLen <= 0) {
-      errOut = "Asset HTTP error " + String(code);
-      http.end();
-      client.reset();
+    if (fatal) {
       return false;
     }
-
-    // Keep internal-SRAM HUB75 DMA active so live OTA progress renders during flash writes
-    if (cmd == U_SPIFFS) {
-      LittleFS.end();
-    }
-
-    if (!Update.begin(static_cast<size_t>(contentLen), cmd)) {
-      errOut = String("Update.begin failed: ") + Update.errorString();
-      http.end();
-      client.reset();
-      return false;
-    }
-
-    if (expectedMd5.length() == 32 && !Update.setMD5(expectedMd5.c_str())) {
-      errOut = "Invalid expected MD5 checksum";
-      Update.abort();
-      http.end();
-      client.reset();
-      return false;
-    }
-
-    Update.onProgress([this, progStart, progSpan](size_t cur, size_t tot) {
-      if (tot > 0) {
-        uint32_t scaled = progStart + ((static_cast<uint64_t>(cur) * progSpan) / tot);
-        _progress = static_cast<uint8_t>(min<uint32_t>(100, scaled));
-      }
-    });
-
-    WiFiClient* stream = http.getStreamPtr();
-    size_t written = Update.writeStream(*stream);
-    bool finished = (written == static_cast<size_t>(contentLen)) && Update.end(true);
-    if (!finished) {
-      errOut = String("Flash write failed: ") + Update.errorString();
-      if (Update.isRunning()) {
-        Update.abort();
-      }
-    }
-    http.end();
-    client.reset();
     return finished;
   }
 
