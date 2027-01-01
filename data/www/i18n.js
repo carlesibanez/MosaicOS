@@ -160,6 +160,13 @@ window.MOSAIC_I18N = {
     connectedSsidLabel: 'Connected Network',
     wifiResetBtn: 'Reset Wi-Fi & Enter Setup AP',
     wifiResetConfirm: 'Disconnect from Wi-Fi and reboot into MosaicOS-Setup AP mode?',
+    factoryResetBtn: 'Restore Factory Settings',
+    factoryResetHint: 'Erases Wi-Fi passwords, API keys, tokens, and all user settings, then restarts in first-time setup mode.',
+    factoryResetConfirmTitle: 'Erase All Settings?',
+    factoryResetConfirmMsg: 'This will permanently erase saved Wi-Fi passwords, API keys, tokens, and all user preferences, then reboot into MosaicOS-Setup AP mode.',
+    factoryResetConfirmBtn: 'Erase & Reboot',
+    factoryResettingBtn: 'Erasing...',
+    factoryResetDoneMsg: 'Factory settings restored. Rebooting into MosaicOS-Setup...',
 
     // Toasts / Errors
     unsavedChanges: 'Unsaved changes',
@@ -343,6 +350,13 @@ window.MOSAIC_I18N = {
     connectedSsidLabel: 'Xarxa connectada',
     wifiResetBtn: 'Reinicia Wi-Fi i obre Mode Configuració',
     wifiResetConfirm: 'Vols desconnectar el Wi-Fi i reiniciar en mode AP MosaicOS-Setup?',
+    factoryResetBtn: 'Restableix configuració de fàbrica',
+    factoryResetHint: 'Esborra contrasenyes Wi-Fi, claus API, tokens i totes les preferències, i reinicia en mode de configuració inicial.',
+    factoryResetConfirmTitle: 'Vols esborrar tota la configuració?',
+    factoryResetConfirmMsg: 'S’esborraran permanentment les contrasenyes Wi-Fi, claus API, tokens i totes les preferències d’usuari, i es reiniciarà en mode AP MosaicOS-Setup.',
+    factoryResetConfirmBtn: 'Esborra i reinicia',
+    factoryResettingBtn: 'Esborrant...',
+    factoryResetDoneMsg: 'Configuració de fàbrica restablerta. Reiniciant a MosaicOS-Setup...',
 
     // Toasts / Errors
     unsavedChanges: 'Canvis sense desar',

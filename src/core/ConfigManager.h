@@ -51,6 +51,7 @@ public:
   void saveSystem();
   void setWifiCredentials(const String& ssid, const String& pass);
   void clearWifiCredentials();
+  void factoryReset();
 
   static String sanitizeHostname(const String& raw);
 

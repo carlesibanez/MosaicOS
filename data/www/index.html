@@ -474,9 +474,21 @@
                 <span id="wifiCurrentSsid" class="row-value tabular-num">—</span>
               </div>
               <div class="list-row list-row--action">
-                <button type="button" id="wifiResetBtn" class="btn btn-destructive btn-full" data-i18n="wifiResetBtn">Reset Wi-Fi &amp; Enter Setup AP</button>
+                <button type="button" id="wifiResetBtn" class="btn btn-destructive-tinted btn-full" data-i18n="wifiResetBtn">Reset Wi-Fi &amp; Enter Setup AP</button>
+              </div>
+              <div class="list-row list-row--stack">
+                <div id="factoryResetConfirmBox" class="ota-status error hidden" role="alert">
+                  <div class="ota-status-title" data-i18n="factoryResetConfirmTitle">Erase All Settings?</div>
+                  <div class="ota-status-detail" data-i18n="factoryResetConfirmMsg">This will permanently erase saved Wi-Fi passwords, API keys, tokens, and all user preferences, then reboot into MosaicOS-Setup AP mode.</div>
+                  <div class="ota-confirm-actions">
+                    <button type="button" id="confirmFactoryResetBtn" class="btn btn-destructive" data-i18n="factoryResetConfirmBtn">Erase &amp; Reboot</button>
+                    <button type="button" id="cancelFactoryResetBtn" class="btn btn-tinted" data-i18n="cancelBtn">Cancel</button>
+                  </div>
+                </div>
+                <button type="button" id="factoryResetBtn" class="btn btn-destructive btn-full" data-i18n="factoryResetBtn">Restore Factory Settings</button>
               </div>
             </div>
+            <div class="list-section-footer" data-i18n="factoryResetHint">Erases Wi-Fi passwords, API keys, tokens, and all user settings, then restarts in first-time setup mode.</div>
           </section>
 
           <footer class="legal-footer">

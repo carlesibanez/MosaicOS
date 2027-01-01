@@ -153,6 +153,18 @@ void ConfigManager::clearWifiCredentials() {
   saveSystem();
 }
 
+void ConfigManager::factoryReset() {
+  const char* namespaces[] = { NS_SYSTEM, NS_APPS, "mosaicos_fl" };
+  for (const char* ns : namespaces) {
+    Preferences prefs;
+    if (prefs.begin(ns, false)) {
+      prefs.clear();
+      prefs.end();
+    }
+  }
+  _sys = SystemConfig{};
+}
+
 bool ConfigManager::getAppEnabled(const char* appId, bool defaultVal) const {
   Preferences prefs;
   if (!prefs.begin(NS_APPS, true)) return defaultVal;

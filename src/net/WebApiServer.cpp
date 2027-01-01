@@ -1,8 +1,12 @@
 #include "WebApiServer.h"
+#include "TlsLock.h"
 #include "version.h"
 #include <LittleFS.h>
 #include <ArduinoJson.h>
+#include <WiFi.h>
 #include <esp_heap_caps.h>
+#include <esp_wifi.h>
+#include <nvs_flash.h>
 #include <string>
 
 void WebApiServer::begin(
@@ -242,6 +246,55 @@ void WebApiServer::registerRoutes() {
     _wifi->enterApSetup();
     JsonDocument res;
     res["ok"] = true;
+    sendJson(req, 200, res);
+  });
+
+  // POST /api/system/factory-reset
+  onJsonPost("/api/system/factory-reset", [this](AsyncWebServerRequest* req, const JsonDocument& body) {
+    (void)body;
+    if (_ota && _ota->isUpdating()) {
+      sendError(req, 409, "Cannot factory reset while an update is in progress");
+      return;
+    }
+
+    static volatile bool sResetScheduled = false;
+    if (!sResetScheduled) {
+      sResetScheduled = true;
+      BaseType_t ok = xTaskCreatePinnedToCore(
+        [](void* param) {
+          ConfigManager* cfg = static_cast<ConfigManager*>(param);
+          vTaskDelay(pdMS_TO_TICKS(500));
+          TlsLock::setOtaPaused(true);
+          WiFi.disconnect(true, true);
+          esp_wifi_restore();
+          WiFi.mode(WIFI_OFF);
+          if (cfg) {
+            cfg->factoryReset();
+          }
+          nvs_flash_erase();
+          nvs_flash_init();
+          Serial.println("[MosaicOS] Factory reset complete — rebooting into setup AP...");
+          vTaskDelay(pdMS_TO_TICKS(200));
+          ESP.restart();
+          vTaskDelete(nullptr);
+        },
+        "FactoryResetTask",
+        4096,
+        _cfg,
+        1,
+        nullptr,
+        1
+      );
+      if (ok != pdPASS) {
+        sResetScheduled = false;
+        sendError(req, 500, "Failed to schedule factory reset");
+        return;
+      }
+    }
+
+    JsonDocument res;
+    res["ok"] = true;
+    res["rebooting"] = true;
     sendJson(req, 200, res);
   });
 

@@ -1741,6 +1741,35 @@
       }
     });
 
+    $('factoryResetBtn').addEventListener('click', () => {
+      $('factoryResetBtn').classList.add('hidden');
+      $('factoryResetConfirmBox').classList.remove('hidden');
+    });
+
+    $('cancelFactoryResetBtn').addEventListener('click', () => {
+      $('factoryResetConfirmBox').classList.add('hidden');
+      $('factoryResetBtn').classList.remove('hidden');
+    });
+
+    $('confirmFactoryResetBtn').addEventListener('click', async () => {
+      const confirmBtn = $('confirmFactoryResetBtn');
+      const cancelBtn = $('cancelFactoryResetBtn');
+      confirmBtn.disabled = true;
+      cancelBtn.disabled = true;
+      confirmBtn.textContent = t('factoryResettingBtn');
+      try {
+        await api('/api/system/factory-reset', { method: 'POST', body: '{}' });
+        const box = $('factoryResetConfirmBox');
+        box.textContent = t('factoryResetDoneMsg');
+        showToast(t('factoryResetDoneMsg'));
+      } catch (err) {
+        confirmBtn.disabled = false;
+        cancelBtn.disabled = false;
+        confirmBtn.textContent = t('factoryResetConfirmBtn');
+        showToast(t('errorPrefix') + err.message, true);
+      }
+    });
+
     $('checkOtaBtn').addEventListener('click', async () => {
       const btn = $('checkOtaBtn');
       btn.disabled = true;
