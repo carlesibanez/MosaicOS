@@ -558,8 +558,11 @@ void WebApiServer::registerRoutes() {
     sendJson(req, 200, res);
   });
 
-  // Serve LittleFS PWA from data/www/ at HTTP /
-  _server.serveStatic("/", LittleFS, "/www/").setDefaultFile("index.html");
+  // Serve LittleFS PWA from data/www/ at HTTP / (prefer pre-gzipped .gz files)
+  _server.serveStatic("/", LittleFS, "/www/")
+    .setDefaultFile("index.html")
+    .setTryGzipFirst(true)
+    .setCacheControl("public, max-age=300");
 
   _server.onNotFound([this](AsyncWebServerRequest* req) {
     if (_wifi->isApMode()) {

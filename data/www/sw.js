@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mosaicos-v2-shell-2';
+const CACHE_NAME = 'mosaicos-v2-shell-3';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -26,19 +26,27 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
+  if (event.request.method !== 'GET') {
+    return;
+  }
   const url = new URL(event.request.url);
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/update')) {
     return;
   }
+  // Stale-while-revalidate: serve cached shell instantly, refresh in background
   event.respondWith(
-    fetch(event.request)
-      .then((res) => {
-        if (res && res.ok && event.request.method === 'GET') {
-          const clone = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone)).catch(() => {});
-        }
-        return res;
+    caches.open(CACHE_NAME).then((cache) =>
+      cache.match(event.request).then((cached) => {
+        const networkFetch = fetch(event.request)
+          .then((res) => {
+            if (res && res.ok) {
+              cache.put(event.request, res.clone()).catch(() => {});
+            }
+            return res;
+          })
+          .catch(() => cached);
+        return cached || networkFetch;
       })
-      .catch(() => caches.match(event.request))
+    )
   );
 });

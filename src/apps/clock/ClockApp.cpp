@@ -2,10 +2,8 @@
 #include "MetWeatherIcons.h"
 #include "version.h"
 #include "net/TlsLock.h"
+#include "net/YieldingHttp.h"
 #include <ArduinoJson.h>
-#include <HTTPClient.h>
-#include <WiFiClient.h>
-#include <WiFiClientSecure.h>
 #include <math.h>
 #include <memory>
 
@@ -66,7 +64,7 @@ void ClockApp::weatherWorkerLoop() {
 
   for (;;) {
     vTaskDelay(pdMS_TO_TICKS(500));
-    if (!_wifiConnected || !_displayVisible) continue;
+    if (!_wifiConnected || !_displayVisible || TlsLock::isOtaPaused()) continue;
 
     bool showWeather = false;
     bool force = false;
@@ -139,60 +137,21 @@ bool ClockApp::fetchMetNorway(double lat, double lon, WeatherSnapshot& out) {
     }
   };
 
-  TlsLock::Guard tlsGuard(25000);
-  if (!tlsGuard.locked()) {
-    setErr("tls_lock_timeout");
-    return false;
-  }
-
   String url = "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=" +
                String(lat, 4) + "&lon=" + String(lon, 4);
 
-  std::unique_ptr<WiFiClientSecure> client(new WiFiClientSecure());
-  if (!client) {
-    setErr("client_alloc");
-    return false;
-  }
-  client->setInsecure();
-  client->setTimeout(8000);
-
-  HTTPClient http;
-  http.useHTTP10(true);
-  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-  http.setTimeout(7000);
-  if (!http.begin(*client, url)) {
-    setErr("http_begin");
-    return false;
-  }
-  http.setUserAgent(MOSAICOS_USER_AGENT);
-
-  int code = http.GET();
-  if (code != HTTP_CODE_OK) {
+  String prefix;
+  int code = 0;
+  if (!YieldingHttp::httpsGet(url, prefix, code, 8000, 2048, nullptr, 0, 3)) {
     Serial.printf("[ClockApp] met.no HTTP %d\n", code);
     setErr("http:" + String(code));
-    http.end();
     return false;
   }
 
-  // Stream-read the first ~2 KB directly (Stream::readBytes triggers mbedtls_ssl_read)
-  WiFiClient* stream = http.getStreamPtr();
-  char buf[2049];
-  size_t total = 0;
-  uint32_t startMs = millis();
-  while (total < 1536 && (millis() - startMs) < 5000) {
-    size_t toRead = min<size_t>(512, 2048 - total);
-    size_t n = stream->readBytes(reinterpret_cast<uint8_t*>(buf + total), toRead);
-    if (n == 0) break;
-    total += n;
-  }
-  http.end();
-  buf[total] = '\0';
-
-  if (total < 200) {
-    setErr("len:" + String(total));
+  if (prefix.length() < 200) {
+    setErr("len:" + String(prefix.length()));
     return false;
   }
-  String prefix(buf);
 
   int tsIdx = prefix.indexOf("\"timeseries\"");
   if (tsIdx < 0) {
@@ -210,7 +169,7 @@ bool ClockApp::fetchMetNorway(double lat, double lon, WeatherSnapshot& out) {
     setErr("no_temp_colon");
     return false;
   }
-  const char* numStart = buf + colonIdx + 1;
+  const char* numStart = prefix.c_str() + colonIdx + 1;
   while (*numStart == ' ' || *numStart == '\t') numStart++;
   char* numEnd = nullptr;
   float tempVal = strtof(numStart, &numEnd);
@@ -256,26 +215,12 @@ bool ClockApp::fetchOpenMeteo(double lat, double lon, WeatherSnapshot& out) {
                "&longitude=" + String(lon, 4) +
                "&current=temperature_2m,weather_code,is_day&timezone=auto";
 
-  WiFiClient client;
-  client.setTimeout(7);
-
-  HTTPClient http;
-  http.useHTTP10(true);
-  http.setTimeout(6000);
-  if (!http.begin(client, url)) {
-    return false;
-  }
-  http.setUserAgent(MOSAICOS_USER_AGENT);
-
-  int code = http.GET();
-  if (code != HTTP_CODE_OK) {
+  String body;
+  int code = 0;
+  if (!YieldingHttp::httpGet(url, body, code, 6000, 8192)) {
     Serial.printf("[ClockApp] Open-Meteo HTTP %d\n", code);
-    http.end();
     return false;
   }
-
-  String body = http.getString();
-  http.end();
 
   JsonDocument doc;
   if (deserializeJson(doc, body) != DeserializationError::Ok) {

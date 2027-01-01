@@ -9,11 +9,18 @@
 namespace TlsLock {
 
 inline void* psramMbedtlsCalloc(size_t n, size_t size) {
-  void* ptr = heap_caps_calloc(n, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  if (ptr == nullptr && n > 0 && size > 0) {
-    ptr = heap_caps_calloc(n, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  size_t total = n * size;
+  if (total == 0) {
+    return heap_caps_calloc(n, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   }
-  return ptr;
+  if (total >= 1024) {
+    void* ptr = heap_caps_calloc(n, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (ptr != nullptr) return ptr;
+    return heap_caps_calloc(n, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  }
+  void* ptr = heap_caps_calloc(n, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (ptr != nullptr) return ptr;
+  return heap_caps_calloc(n, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 }
 
 inline void psramMbedtlsFree(void* ptr) {
@@ -23,6 +30,19 @@ inline void psramMbedtlsFree(void* ptr) {
 inline SemaphoreHandle_t& mutexHandle() {
   static SemaphoreHandle_t h = nullptr;
   return h;
+}
+
+inline volatile bool& otaPausedFlag() {
+  static volatile bool paused = false;
+  return paused;
+}
+
+inline void setOtaPaused(bool paused) {
+  otaPausedFlag() = paused;
+}
+
+inline bool isOtaPaused() {
+  return otaPausedFlag();
 }
 
 inline void begin() {

@@ -1,18 +1,16 @@
 #include "FlightApp.h"
 #include "version.h"
 #include "net/TlsLock.h"
-#include <HTTPClient.h>
+#include "net/YieldingHttp.h"
 #include <LittleFS.h>
 #include <Preferences.h>
-#include <WiFiClient.h>
-#include <WiFiClientSecure.h>
 #include <algorithm>
 #include <memory>
 #include <tuple>
 
 namespace {
   constexpr uint32_t LANDED_DISPLAY_MS = 15UL * 60UL * 1000UL;
-  constexpr uint32_t NEARBY_POLL_INTERVAL_MS = 15000UL;
+  constexpr uint32_t NEARBY_POLL_INTERVAL_MS = 20000UL;
   constexpr uint32_t NEARBY_EMPTY_POLL_INTERVAL_MS = 30000UL;
   constexpr uint32_t ADSBIM_BATCH_INTERVAL_MS = 35000UL;
   constexpr uint32_t ADSBIM_CACHE_TTL_MS = 30UL * 60UL * 1000UL;
@@ -638,7 +636,7 @@ void FlightApp::workerLoop() {
       continue;
     }
 
-    if (!_wifiConnected) continue;
+    if (!_wifiConnected || TlsLock::isOtaPaused()) continue;
 
     bool enabled = false;
     bool active = false;
@@ -687,40 +685,24 @@ bool FlightApp::httpGetJson(
   const char* extraHeaderName,
   const char* extraHeaderVal
 ) {
-  bodyOut = "";
-  httpCodeOut = 0;
-
-  TlsLock::Guard tlsGuard(15000);
-  if (!tlsGuard.locked()) return false;
-
-  std::unique_ptr<WiFiClientSecure> client(new WiFiClientSecure());
-  if (!client) return false;
-  client->setInsecure();
-  client->setTimeout(timeoutMs);
-
-  HTTPClient http;
-  http.useHTTP10(true);
-  http.setTimeout(timeoutMs);
-  if (!http.begin(*client, url)) {
-    return false;
-  }
-  http.setUserAgent(MOSAICOS_USER_AGENT);
+  YieldingHttp::HttpHeader headers[2];
+  size_t headerCount = 0;
   if (apiKey && apiKey[0] != '\0') {
-    http.addHeader("x-apikey", apiKey);
+    headers[headerCount++] = {"x-apikey", apiKey};
   }
   if (extraHeaderName && extraHeaderName[0] != '\0' && extraHeaderVal && extraHeaderVal[0] != '\0') {
-    http.addHeader(extraHeaderName, extraHeaderVal);
+    headers[headerCount++] = {extraHeaderName, extraHeaderVal};
   }
-
-  httpCodeOut = http.GET();
-  if (httpCodeOut <= 0) {
-    http.end();
-    return false;
-  }
-
-  bodyOut = http.getString();
-  http.end();
-  return httpCodeOut >= 200 && httpCodeOut < 300;
+  return YieldingHttp::httpsGet(
+    url,
+    bodyOut,
+    httpCodeOut,
+    timeoutMs,
+    98304,
+    (headerCount > 0) ? headers : nullptr,
+    headerCount,
+    2
+  );
 }
 
 bool FlightApp::httpPostPlainJson(
@@ -731,30 +713,15 @@ bool FlightApp::httpPostPlainJson(
   int& httpCodeOut,
   uint32_t timeoutMs
 ) {
-  bodyOut = "";
-  httpCodeOut = 0;
-
-  WiFiClient client;
-  client.setTimeout(timeoutMs);
-
-  HTTPClient http;
-  http.useHTTP10(true);
-  http.setTimeout(timeoutMs);
-  if (!http.begin(client, url)) {
-    return false;
-  }
-  if (userAgent && userAgent[0] != '\0') {
-    http.setUserAgent(userAgent);
-  }
-  http.addHeader("Content-Type", "application/json");
-  httpCodeOut = http.POST(payload);
-  if (httpCodeOut <= 0) {
-    http.end();
-    return false;
-  }
-  bodyOut = http.getString();
-  http.end();
-  return httpCodeOut >= 200 && httpCodeOut < 300;
+  return YieldingHttp::httpPostJson(
+    url,
+    payload,
+    userAgent,
+    bodyOut,
+    httpCodeOut,
+    timeoutMs,
+    32768
+  );
 }
 
 void FlightApp::ensureAeroDailyBudgetLoaded() {
@@ -1761,9 +1728,16 @@ void FlightApp::pollNearbyFlights() {
     refreshAdsbImBatch(batchPlanes, nowPollMs);
   }
 
+  bool wasEmpty = false;
+  if (xSemaphoreTake(_mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+    wasEmpty = _nearby.empty();
+    xSemaphoreGive(_mutex);
+  }
+
   std::vector<NearbyAircraft> enriched;
   enriched.reserve(cands.size());
   for (const auto& c : cands) {
+    if (TlsLock::isOtaPaused()) break;
     uint8_t seenPolls = updateSeenPollCount(c.hex, c.callsign, nowPollMs);
     NearbyAircraft item;
     item.hex = c.hex;
@@ -1776,10 +1750,25 @@ void FlightApp::pollNearbyFlights() {
     item.trackDeg = c.trackDeg;
     enrichNearbyAircraft(c.hex, c.callsign, c.lat, c.lon, c.trackDeg, cfgCopy, seenPolls, item);
     enriched.push_back(item);
+
+    // Publish progressively when starting from an empty sky so the first flight appears immediately
+    if (wasEmpty && xSemaphoreTake(_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+      _nearby = enriched;
+      if (enriched.size() == 1) {
+        _nearbyIndex = 0;
+        _nearbySlideStartMs = millis();
+      }
+      xSemaphoreGive(_mutex);
+    }
+    vTaskDelay(pdMS_TO_TICKS(50));
   }
 
   if (xSemaphoreTake(_mutex, portMAX_DELAY) == pdTRUE) {
-    if (_nearby.empty()) {
+    if (wasEmpty) {
+      _nearby = std::move(enriched);
+      _pendingNearby.clear();
+      _hasPendingNearby = false;
+    } else if (_nearby.empty()) {
       _nearby = std::move(enriched);
       _pendingNearby.clear();
       _hasPendingNearby = false;

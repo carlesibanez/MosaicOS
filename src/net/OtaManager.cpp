@@ -195,6 +195,7 @@ void OtaManager::begin(AsyncWebServer& server, DisplayEngine& display, ConfigMan
     setTargetVersion("");
     _rebootCountdownSec = 0;
     _updating = true;
+    TlsLock::setOtaPaused(true);
     _progress = 0;
     LittleFS.end();
   });
@@ -214,6 +215,7 @@ void OtaManager::begin(AsyncWebServer& server, DisplayEngine& display, ConfigMan
       Serial.printf("[OTA] Local upload failed: %s\n", err.c_str());
       setLastError(err.isEmpty() ? "Local upload failed" : err);
       _updating = false;
+      TlsLock::setOtaPaused(false);
       LittleFS.begin(false);
       if (_display) _display->resumeAfterFlashOp();
     }
@@ -524,6 +526,7 @@ bool OtaManager::startPullOta(String& errOut) {
   setTargetVersion(cached.latestVersion);
   _rebootCountdownSec = 0;
   _updating = true;
+  TlsLock::setOtaPaused(true);
   _progress = 0;
 
   BaseType_t ok = xTaskCreatePinnedToCore(
@@ -537,6 +540,7 @@ bool OtaManager::startPullOta(String& errOut) {
   );
   if (ok != pdPASS) {
     _updating = false;
+    TlsLock::setOtaPaused(false);
     errOut = "Failed to launch OTA task";
     return false;
   }
@@ -700,6 +704,7 @@ void OtaManager::pullOtaTask(void* param) {
       self->_rebootCountdownSec = 0;
       LittleFS.begin(false);
       self->_updating = false;
+      TlsLock::setOtaPaused(false);
       if (self->_display) self->_display->resumeAfterFlashOp();
       vTaskDelete(nullptr);
       return;
@@ -721,6 +726,7 @@ void OtaManager::pullOtaTask(void* param) {
     self->_rebootCountdownSec = 0;
     LittleFS.begin(false);
     self->_updating = false;
+    TlsLock::setOtaPaused(false);
     if (self->_display) self->_display->resumeAfterFlashOp();
     vTaskDelete(nullptr);
     return;

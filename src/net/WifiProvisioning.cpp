@@ -58,6 +58,7 @@ void WifiProvisioning::enterApSetup() {
 
   WiFi.disconnect(false, false);
   WiFi.mode(WIFI_AP_STA);
+  WiFi.setSleep(false);
 
   IPAddress apIp(192, 168, 4, 1);
   IPAddress mask(255, 255, 255, 0);
@@ -89,6 +90,7 @@ void WifiProvisioning::connectToSavedSta(bool showSplashToast, bool fromProvisio
 
   WiFi.softAPdisconnect(true);
   WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);
   // Always use DHCP (no static IP) and set mDNS/DHCP hostname
   WiFi.setHostname(_cfg->system().hostname.c_str());
   WiFi.setAutoReconnect(false);
